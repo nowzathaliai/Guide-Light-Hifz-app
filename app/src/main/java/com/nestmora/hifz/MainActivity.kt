@@ -16,6 +16,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -32,7 +33,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -49,8 +54,7 @@ fun today() = System.currentTimeMillis() / 86400000
 fun ago(d: Long): String = when (val n = today() - d) { 0L -> "today"; 1L -> "yesterday"; else -> "$n days ago" }
 
 val CHECKS = listOf("Listened", "Learned", "Memorized", "Recent revision", "Old revision")
-val FONTS: List<Pair<String, FontFamily?>> = listOf(
-    "System" to null,
+val FONTS: List<Pair<String, FontFamily>> = listOf(
     "Amiri Quran" to FontFamily(Font(R.font.amiri_quran)),
     "Scheherazade" to FontFamily(Font(R.font.scheherazade_new)),
     "Noto Naskh" to FontFamily(Font(R.font.noto_naskh_arabic)),
@@ -93,7 +97,8 @@ object Api {
     var taCache: Map<String, String>? = null
 
     private suspend fun get(ctx: Context, url: String): JSONObject = withContext(Dispatchers.IO) {
-        val f = File(ctx.cacheDir, "c_" + url.hashCode())
+        val dir = File(ctx.filesDir, "cache"); dir.mkdirs()
+        val f = File(dir, "c_" + url.hashCode())
         if (f.exists()) return@withContext JSONObject(f.readText())
         val t = URL(url).readText()
         f.writeText(t)
@@ -161,6 +166,15 @@ object Api {
             Ayah(o.getString("verse_key"), o.getInt("verse_number"), o.getString("text_uthmani"), o.optString("text_indopak"), en, tam, words)
         }
     }
+    suspend fun tafsirs(ctx: Context): List<Triple<Int, String, String>> {
+        val a = get(ctx, "$B/resources/tafsirs").getJSONArray("tafsirs")
+        return (0 until a.length()).map { val o = a.getJSONObject(it)
+            Triple(o.getInt("id"), o.optString("language_name").replaceFirstChar { c -> c.uppercase() }, o.optString("name")) }
+    }
+    suspend fun tafsir(ctx: Context, id: Int, key: String): String {
+        val o = get(ctx, "$B/tafsirs/$id/by_ayah/$key")
+        return clean(o.getJSONObject("tafsir").optString("text"))
+    }
     suspend fun reciters(ctx: Context): List<Reciter> {
         val a = get(ctx, "$B/resources/recitations?language=en").getJSONArray("recitations")
         return (0 until a.length()).map { val o = a.getJSONObject(it)
@@ -222,6 +236,7 @@ fun App(cfg: Cfg, prefs: SharedPreferences) {
     var surahs by remember { mutableStateOf<List<Surah>>(emptyList()) }
     var reciters by remember { mutableStateOf<List<Reciter>>(emptyList()) }
     var students by remember { mutableStateOf(loadStu(prefs)) }
+    var tafsirs by remember { mutableStateOf<List<Triple<Int, String, String>>>(emptyList()) }
     var open by remember { mutableStateOf<Surah?>(null) }
     var tab by remember { mutableStateOf(0) }
     var settings by remember { mutableStateOf(false) }
@@ -245,9 +260,15 @@ fun App(cfg: Cfg, prefs: SharedPreferences) {
     LaunchedEffect(Unit) {
         try { surahs = Api.surahs(ctx) } catch (e: Exception) { err = "Network error: ${e.message}" }
         reciters = try { Api.reciters(ctx) } catch (e: Exception) { emptyList() }
+        tafsirs = try { Api.tafsirs(ctx) } catch (e: Exception) { emptyList() }
+        if (cfg.i("s_tafsir", 0) == 0) {
+            val d = tafsirs.firstOrNull { it.second == "English" && it.third.contains("Ibn Kathir", true) }
+                ?: tafsirs.firstOrNull { it.second == "English" } ?: tafsirs.firstOrNull()
+            if (d != null) cfg.put("s_tafsir", d.first)
+        }
     }
     BackHandler(open != null || settings) { if (settings) settings = false else open = null }
-    if (settings) { SettingsScreen(cfg, reciters, { picker.launch(arrayOf("*/*")) }) { settings = false }; return }
+    if (settings) { SettingsScreen(cfg, reciters, surahs, tafsirs, { picker.launch(arrayOf("*/*")) }) { settings = false }; return }
     open?.let { s ->
         AyahScreen(s, cfg, prefs, reciters, students, { n, k -> students = markStu(prefs, students, n, k) }) { open = null }
         return
@@ -261,7 +282,7 @@ fun App(cfg: Cfg, prefs: SharedPreferences) {
                 Tab(t == 1, { tab = 1 }, text = { Text("Today") })
                 if (teacher) Tab(t == 2, { tab = 2 }, text = { Text("Students") })
             }
-            TextButton({ settings = true }) { Text("⚙", fontSize = 22.sp) }
+            TextButton({ settings = true }) { Text("Settings") }
         }
         err?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
         when (t) {
@@ -342,7 +363,7 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
     val recId = cfg.i("s_rec", 7)
     val repeat = cfg.i("s_repeat", 3)
     val script = cfg.s("s_script", "Uthmani")
-    val family = FONTS[cfg.i("s_font", 1).coerceIn(0, FONTS.size - 1)].second
+    val family = FONTS[cfg.i("s_font2", 0).coerceIn(0, FONTS.size - 1)].second
     val arSize = cfg.f("s_ar", 26f)
     val trSize = cfg.f("s_tr", 14f)
     val showEn = cfg.b("s_en", true); val showTa = cfg.b("s_ta", true)
@@ -361,13 +382,61 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
             }
         } catch (e: Exception) { err = "Network error: ${e.message}" }
     }
-    fun play(key: String) {
-        val u = audio[key] ?: return
-        var n = 0
-        mp.reset(); mp.setDataSource(u)
-        mp.setOnPreparedListener { it.start() }
-        mp.setOnCompletionListener { if (++n < repeat) { it.seekTo(0); it.start() } }
-        mp.prepareAsync()
+    var cur by remember { mutableStateOf<String?>(null) }
+    var st by remember { mutableStateOf(0) } // 0 idle, 1 playing, 2 paused, 3 loading
+    var pass by remember { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
+    var dlCount by remember { mutableStateOf(0) }
+    var dlBusy by remember { mutableStateOf(false) }
+    var dlMsg by remember { mutableStateOf("") }
+    var dlJob by remember { mutableStateOf<Job?>(null) }
+    fun localFile(key: String) = File(ctx.filesDir, "audio/$recId/${key.replace(':', '_')}.mp3")
+    fun refreshDl() { dlCount = ayahs.count { localFile(it.key).exists() } }
+    LaunchedEffect(ayahs, recId) { refreshDl() }
+    fun start(key: String) {
+        val lf = localFile(key)
+        val src = if (lf.exists()) lf.absolutePath else audio[key]
+        if (src == null) { Toast.makeText(ctx, "Audio not available. Connect to internet or download it.", Toast.LENGTH_SHORT).show(); return }
+        cur = key; pass = 0; st = 3
+        try {
+            mp.reset(); mp.setDataSource(src)
+            mp.setOnPreparedListener { it.start(); st = 1 }
+            mp.setOnCompletionListener {
+                pass++
+                if (pass < cfg.i("s_repeat", 3)) { it.seekTo(0); it.start() } else { st = 0; pass = 0 }
+            }
+            mp.setOnErrorListener { _, _, _ -> st = 0; true }
+            mp.prepareAsync()
+        } catch (e: Exception) { st = 0 }
+    }
+    fun playBtn() {
+        if (st == 2) { mp.start(); st = 1 }
+        else if (st == 0) { start(cur ?: ayahs.firstOrNull()?.key ?: return) }
+    }
+    fun pauseBtn() { if (st == 1) { mp.pause(); st = 2 } }
+    fun stopBtn() { try { mp.reset() } catch (e: Exception) { }; st = 0; pass = 0 }
+    fun download() {
+        if (audio.isEmpty()) { Toast.makeText(ctx, "Audio list not loaded. Connect to internet.", Toast.LENGTH_SHORT).show(); return }
+        dlBusy = true
+        dlJob = scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    var n = 0
+                    for ((k, u) in audio) {
+                        ensureActive()
+                        val f = localFile(k); f.parentFile?.mkdirs()
+                        if (!f.exists()) {
+                            val tmp = File(f.path + ".tmp")
+                            URL(u).openStream().use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+                            tmp.renameTo(f)
+                        }
+                        n++; dlMsg = "Downloading audio $n/${audio.size}"
+                    }
+                }
+            } catch (e: CancellationException) {
+            } catch (e: Exception) { Toast.makeText(ctx, "Download stopped. Check internet.", Toast.LENGTH_SHORT).show() }
+            dlBusy = false; refreshDl()
+        }
     }
     fun toggle(key: String, i: Int) {
         val nu = (marks[key] ?: 0) xor (1 shl i)
@@ -376,19 +445,41 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
         if (i >= 2 && ((nu shr i) and 1) == 1) { e.putLong("rev_$key", today()); revs[key] = today() }
         e.apply()
     }
+    val pageMode = cfg.s("s_mode", "scroll") == "page"
+    val lines = cfg.i("s_lines", 15)
+    val pages = remember(ayahs, lines) {
+        val budget = lines * 8.5
+        val out = ArrayList<List<Ayah>>(); var curP = ArrayList<Ayah>(); var w = 0
+        for (a in ayahs) {
+            val n = a.words.size.coerceAtLeast(1)
+            if (curP.isNotEmpty() && w + n > budget) { out.add(curP); curP = ArrayList(); w = 0 }
+            curP.add(a); w += n
+        }
+        if (curP.isNotEmpty()) out.add(curP)
+        out
+    }
+    var pg by remember(s.id) { mutableStateOf(prefs.getInt("pg_${s.id}", 0)) }
+    val pgi = pg.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+    val shownAyahs = if (pageMode && pages.isNotEmpty()) pages[pgi] else ayahs
+    val listState = rememberLazyListState()
+    LaunchedEffect(pgi, pageMode) { listState.scrollToItem(0) }
+    fun goPage(n: Int) { pg = n.coerceIn(0, (pages.size - 1).coerceAtLeast(0)); prefs.edit().putInt("pg_${s.id}", pg).apply() }
+    var tafKey by remember { mutableStateOf<String?>(null) }
+    val showTaf = cfg.b("s_taf", true)
     val done = ayahs.count { (((marks[it.key] ?: 0) shr 2) and 1) == 1 }
     val memorized = ayahs.isNotEmpty() && done == ayahs.size
 
     Column(Modifier.statusBarsPadding().padding(horizontal = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onBack) { Text("‹ Back") }
+            TextButton(onBack) { Text("Back") }
             Column(Modifier.weight(1f)) {
                 Text("${s.id}. ${s.name}", style = MaterialTheme.typography.titleMedium)
-                Text(if (memorized) "✓ Memorized" else "Memorized $done/${ayahs.size}", fontSize = 12.sp,
+                Text(if (memorized) "Memorized - complete" else "Memorized $done/${ayahs.size}", fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.primary)
             }
+            TextButton({ cfg.put("s_mode", if (pageMode) "scroll" else "page") }) { Text(if (pageMode) "Scroll view" else "Page view") }
             Box {
-                TextButton({ menu = true }) { Text("Tools ▾") }
+                TextButton({ menu = true }) { Text("Tools") }
                 DropdownMenu(menu, { menu = false }) {
                     ToolItem(cfg, "s_en", "English translation", true)
                     ToolItem(cfg, "s_ta", "Tamil translation", true)
@@ -398,24 +489,37 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
                     ToolItem(cfg, "s_num", "Verse number", true)
                     ToolItem(cfg, "s_audio", "Audio / Play button", true)
                     ToolItem(cfg, "s_check", "Checklist", true)
+                    ToolItem(cfg, "s_taf", "Tafsir button", true)
                     ToolItem(cfg, "s_tn", "Translator names", true)
-                    DropdownMenuItem({ Text("Audio repeat ×$repeat (tap to change)") },
-                        { cfg.put("s_repeat", if (repeat >= 10) 1 else repeat + 1) })
                 }
             }
         }
         if (cfg.b("s_tn", true)) Text("Translations: EN Sahih International" + (if (Api.taName.isNotEmpty()) " · TA ${Api.taName}" else ""), fontSize = 11.sp)
+        if (ayahs.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (dlBusy) dlMsg else if (dlCount == ayahs.size) "Audio saved offline" else "Audio offline: $dlCount/${ayahs.size}",
+                Modifier.weight(1f), fontSize = 12.sp)
+            if (dlBusy) TextButton({ dlJob?.cancel() }) { Text("Cancel") }
+            else {
+                if (dlCount < ayahs.size) TextButton({ download() }) { Text("Download audio") }
+                if (dlCount > 0) TextButton({ ayahs.forEach { localFile(it.key).delete() }; refreshDl() }) { Text("Delete") }
+            }
+        }
         err?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (ayahs.isEmpty() && err == null) CircularProgressIndicator(Modifier.padding(24.dp))
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
-            items(ayahs, key = { it.key }) { a ->
+        if (pageMode && pages.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton({ goPage(pgi - 1) }, enabled = pgi > 0) { Text("Previous") }
+            Text("Page ${pgi + 1}/${pages.size}  (ayah ${pages[pgi].first().num}-${pages[pgi].last().num})", fontSize = 12.sp)
+            OutlinedButton({ goPage(pgi + 1) }, enabled = pgi < pages.size - 1) { Text("Next") }
+        }
+        LazyColumn(Modifier.weight(1f), state = listState, verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
+            items(shownAyahs, key = { it.key }) { a ->
                 var shown by remember(hide) { mutableStateOf(!hide) }
                 val mark = marks[a.key] ?: 0
                 val pins = students.filter { it.last == a.key }.joinToString { it.name }
                 Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                     Column(Modifier.padding(12.dp)) {
                         if (showNum) Text(a.key + (revs[a.key]?.let { "   · revised ${ago(it)}" } ?: ""), fontSize = 12.sp)
-                        if (pins.isNotEmpty()) Text("📍 Last verse of: $pins", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                        if (pins.isNotEmpty()) Text("Last verse of: $pins", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
                         if ((wbw || wbwTa) && shown) {
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -428,13 +532,16 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
                             }
                             if (wbwTa && a.words.all { it.ta.isEmpty() })
                                 Text("Tamil word data not found. Settings → Import Tamil word file.", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
-                        } else Text(if (shown) (if (script == "Indo-Pak" && a.ind.isNotEmpty()) a.ind else a.ar) else "• • •  tap to reveal  • • •",
+                        } else Text(if (shown) (if (script == "Indo-Pak" && a.ind.isNotEmpty()) a.ind else a.ar) else "Tap to reveal",
                             fontSize = arSize.sp, lineHeight = (arSize * (if (script == "Indo-Pak") 2.4f else 1.7f)).sp, fontFamily = family,
                             textAlign = TextAlign.End, modifier = Modifier.fillMaxWidth().clickable { shown = !shown })
                         Spacer(Modifier.height(6.dp))
                         if (showEn) Text(a.en, fontSize = trSize.sp)
                         if (showTa) Text(a.ta.ifEmpty { "(Tamil translation not available)" }, fontSize = trSize.sp)
-                        if (showAudio) TextButton({ play(a.key) }) { Text("▶ Play") }
+                        Row {
+                            if (showAudio) TextButton({ start(a.key) }) { Text("Play this ayah") }
+                            if (showTaf) TextButton({ tafKey = a.key }) { Text("Tafsir") }
+                        }
                         if (showCheck) FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                             CHECKS.forEachIndexed { i, label ->
                                 Row(Modifier.clickable { toggle(a.key, i) }.padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -442,11 +549,41 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
                                 }
                             }
                         }
-                        if (teacher) TextButton({ nameInput = ""; markFor = a.key }) { Text("📍 Mark as student's last verse") }
+                        if (teacher) TextButton({ nameInput = ""; markFor = a.key }) { Text("Mark as student's last verse") }
                     }
                 }
             }
         }
+        Surface(Modifier.fillMaxWidth(), tonalElevation = 3.dp) {
+            Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Ayah ${cur ?: ayahs.firstOrNull()?.key ?: "-"}: " + when (st) {
+                    1 -> "playing ${pass + 1}/$repeat"; 2 -> "paused"; 3 -> "loading..."; else -> "stopped" }, fontSize = 12.sp)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button({ playBtn() }, Modifier.weight(1f)) { Text("Play") }
+                    OutlinedButton({ pauseBtn() }, Modifier.weight(1f)) { Text("Pause") }
+                    OutlinedButton({ stopBtn() }, Modifier.weight(1f)) { Text("Stop") }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("Repeat")
+                    OutlinedButton({ cfg.put("s_repeat", (repeat - 1).coerceAtLeast(1)) }) { Text("-") }
+                    Text("$repeat times", style = MaterialTheme.typography.titleMedium)
+                    OutlinedButton({ cfg.put("s_repeat", (repeat + 1).coerceAtMost(100)) }) { Text("+") }
+                }
+            }
+        }
+    }
+    tafKey?.let { k ->
+        val tid = cfg.i("s_tafsir", 0)
+        var txt by remember(k, tid) { mutableStateOf("Loading...") }
+        LaunchedEffect(k, tid) {
+            txt = if (tid == 0) "Choose a tafsir in Settings."
+            else try { Api.tafsir(ctx, tid, k).ifBlank { "No text for this verse in the selected tafsir." } }
+            catch (e: Exception) { "Could not load. Connect to the internet once; it is saved afterwards." }
+        }
+        AlertDialog(onDismissRequest = { tafKey = null }, title = { Text("Tafsir $k") },
+            text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) { Text(txt, fontSize = trSize.sp) } },
+            confirmButton = { TextButton({ tafKey = null }) { Text("Close") } })
     }
     markFor?.let { key ->
         AlertDialog(onDismissRequest = { markFor = null },
@@ -470,13 +607,17 @@ fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) =
 fun Head(t: String) = Text(t, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
 
 @Composable
-fun SettingsScreen(cfg: Cfg, reciters: List<Reciter>, onImport: () -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(cfg: Cfg, reciters: List<Reciter>, surahs: List<Surah>, tafsirs: List<Triple<Int, String, String>>, onImport: () -> Unit, onBack: () -> Unit) {
     var rm by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var prog by remember { mutableStateOf("") }
+    var job by remember { mutableStateOf<Job?>(null) }
     val ar = cfg.f("s_ar", 26f); val tr = cfg.f("s_tr", 14f)
     val script = cfg.s("s_script", "Uthmani")
     Column(Modifier.statusBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onBack) { Text("‹ Back") }; Text("Settings", style = MaterialTheme.typography.titleLarge) }
+            TextButton(onBack) { Text("Back") }; Text("Settings", style = MaterialTheme.typography.titleLarge) }
 
         Head("Theme (eye comfort)")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -487,17 +628,17 @@ fun SettingsScreen(cfg: Cfg, reciters: List<Reciter>, onImport: () -> Unit, onBa
         Head("Translation text size: ${tr.toInt()}")
         Slider(tr, { cfg.put("s_tr", it) }, valueRange = 11f..24f)
         Text("بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ", Modifier.fillMaxWidth(), fontSize = ar.sp,
-            fontFamily = FONTS[cfg.i("s_font", 1).coerceIn(0, FONTS.size - 1)].second, textAlign = TextAlign.Center)
+            fontFamily = FONTS[cfg.i("s_font2", 0).coerceIn(0, FONTS.size - 1)].second, textAlign = TextAlign.Center)
         Text("In the name of Allah, the Most Gracious, the Most Merciful", fontSize = tr.sp)
 
         Head("Script")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("Uthmani", "Indo-Pak").forEach { n -> FilterChip(script == n, {
                 cfg.put("s_script", n)
-                if (n == "Indo-Pak") cfg.put("s_font", 4) else if (cfg.i("s_font", 1) == 4) cfg.put("s_font", 1) }, { Text(n) }) } }
-        Head("Arabic font")
+                if (n == "Indo-Pak") cfg.put("s_font2", 3) else if (cfg.i("s_font2", 0) == 3) cfg.put("s_font2", 0) }, { Text(n) }) } }
+        Head("Arabic font (fonts are inside the app, no download needed)")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FONTS.forEachIndexed { i, f -> FilterChip(cfg.i("s_font", 1) == i, { cfg.put("s_font", i) }, { Text(f.first) }) } }
+            FONTS.forEachIndexed { i, f -> FilterChip(cfg.i("s_font2", 0) == i, { cfg.put("s_font2", i) }, { Text(f.first) }) } }
 
         Head("Reciter")
         Box {
@@ -506,7 +647,7 @@ fun SettingsScreen(cfg: Cfg, reciters: List<Reciter>, onImport: () -> Unit, onBa
                 DropdownMenuItem({ Text(r.name) }, { cfg.put("s_rec", r.id); rm = false }) } }
         }
         Head("Audio repeat: ×${cfg.i("s_repeat", 3)}")
-        Slider(cfg.i("s_repeat", 3).toFloat(), { cfg.put("s_repeat", it.toInt()) }, valueRange = 1f..10f, steps = 8)
+        Slider(cfg.i("s_repeat", 3).coerceIn(1, 10).toFloat(), { cfg.put("s_repeat", it.toInt()) }, valueRange = 1f..10f, steps = 8)
 
         Head("Revise memorized ayahs every")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -516,6 +657,39 @@ fun SettingsScreen(cfg: Cfg, reciters: List<Reciter>, onImport: () -> Unit, onBa
         SwitchRow("Teacher mode (students tab, mark last verse)", cfg.b("s_teacher", false)) { cfg.put("s_teacher", it) }
         SwitchRow("Show translator names", cfg.b("s_tn", true)) { cfg.put("s_tn", it) }
         Text("Choose which items show on the surah screen from the Tools menu at the top of each surah.", fontSize = 12.sp)
+
+        Head("Reading mode")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(cfg.s("s_mode", "scroll") == "scroll", { cfg.put("s_mode", "scroll") }, { Text("Whole surah (scroll)") })
+            FilterChip(cfg.s("s_mode", "scroll") == "page", { cfg.put("s_mode", "page") }, { Text("Pages") })
+        }
+        Head("Lines per page: ${cfg.i("s_lines", 15)}")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(5, 8, 10, 15, 20, 30).forEach { n -> FilterChip(cfg.i("s_lines", 15) == n, { cfg.put("s_lines", n) }, { Text("$n") }) } }
+        Text("Pages are built from whole verses at about 8 to 9 words per line, so they are close to, but not identical with, the printed mushaf pages.", fontSize = 12.sp)
+
+        Head("Tafsir")
+        var tm by remember { mutableStateOf(false) }
+        Box {
+            OutlinedButton({ tm = true }) { Text(tafsirs.firstOrNull { it.first == cfg.i("s_tafsir", 0) }?.let { "${it.second} - ${it.third}" } ?: "Choose tafsir", maxLines = 1) }
+            DropdownMenu(tm, { tm = false }) { tafsirs.sortedBy { it.second }.forEach { t ->
+                DropdownMenuItem({ Text("${t.second} - ${t.third}") }, { cfg.put("s_tafsir", t.first); tm = false }) } }
+        }
+        Text("Tap Tafsir under any verse. A tafsir is saved on the phone after you open it once.", fontSize = 12.sp)
+
+        Head("Offline Quran")
+        Text("Saves all 114 surahs (Arabic, translations, word meanings) on this phone so the app works without internet. Audio is downloaded per surah, for the selected reciter, inside each surah.", fontSize = 12.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button({ job = scope.launch {
+                try {
+                    surahs.forEachIndexed { i, sr -> prog = "Downloading ${i + 1}/${surahs.size}: ${sr.name}"; Api.ayahs(ctx, sr.id) }
+                    prog = "Done. All text is saved for offline use."
+                } catch (e: CancellationException) { prog = "Cancelled"
+                } catch (e: Exception) { prog = "Stopped. Check internet and try again." }
+            } }, enabled = surahs.isNotEmpty() && job?.isActive != true) { Text("Download all text") }
+            if (job?.isActive == true) OutlinedButton({ job?.cancel() }) { Text("Cancel") }
+        }
+        if (prog.isNotEmpty()) Text(prog, fontSize = 12.sp)
 
         Head("Tamil word by word")
         Text("Import a JSON file {\"1:1:1\": \"meaning\", ...} (surah:ayah:word). Use data you have permission to use, for example from Darul Huda / TamililQuran.", fontSize = 12.sp)
