@@ -2,7 +2,25 @@
 
 package com.nestmora.hifz
 
+import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.ClickableText
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.withStyle
+import androidx.core.content.ContextCompat
 import android.content.SharedPreferences
 import android.media.MediaPlayer
 import android.os.Bundle
@@ -270,7 +288,10 @@ fun App(cfg: Cfg, prefs: SharedPreferences) {
     BackHandler(open != null || settings) { if (settings) settings = false else open = null }
     if (settings) { SettingsScreen(cfg, reciters, surahs, tafsirs, { picker.launch(arrayOf("*/*")) }) { settings = false }; return }
     open?.let { s ->
-        AyahScreen(s, cfg, prefs, reciters, students, { n, k -> students = markStu(prefs, students, n, k) }) { open = null }
+        key(s.id) {
+            AyahScreen(s, cfg, prefs, reciters, students, { n, k -> students = markStu(prefs, students, n, k) },
+                { d -> open = surahs.firstOrNull { it.id == s.id + d } ?: open }, { settings = true }) { open = null }
+        }
         return
     }
 
@@ -338,6 +359,104 @@ fun App(cfg: Cfg, prefs: SharedPreferences) {
         dismissButton = { TextButton({ delTarget = null }) { Text("Cancel") } }) }
 }
 
+
+fun norm(s: String): String {
+    val sb = StringBuilder()
+    for (c in s) {
+        val k = c.code
+        if (k in 0x064B..0x065F || k == 0x0670 || k in 0x06D6..0x06ED || k == 0x0640) continue
+        when (c) {
+            'ا', 'أ', 'إ', 'آ', 'ٱ' -> {}
+            'ى', 'ئ' -> sb.append('ي')
+            'ؤ' -> sb.append('و')
+            'ة' -> sb.append('ه')
+            else -> sb.append(c)
+        }
+    }
+    return sb.toString()
+}
+fun lev(a: String, b: String): Int {
+    val d = IntArray(b.length + 1) { it }
+    for (i in 1..a.length) {
+        var prev = d[0]; d[0] = i
+        for (j in 1..b.length) { val t = d[j]; d[j] = minOf(d[j] + 1, d[j - 1] + 1, prev + (if (a[i - 1] == b[j - 1]) 0 else 1)); prev = t }
+    }
+    return d[b.length]
+}
+fun sim(a: String, b: String): Boolean {
+    if (a == b) return true
+    if (a.isEmpty() || b.isEmpty()) return false
+    val m = maxOf(a.length, b.length)
+    return lev(a, b) <= (m / 4).coerceAtLeast(if (m >= 3) 1 else 0)
+}
+fun arabicNum(n: Int): String = n.toString().map { ('٠'.code + (it - '0')).toChar() }.joinToString("")
+
+// Microphone listener that restarts itself until stop() is called
+class Recog(private val ctx: Context, private val onText: (String, Boolean) -> Unit, private val onMsg: (String) -> Unit) {
+    private var sr: SpeechRecognizer? = null
+    private var on = false
+    private val h = android.os.Handler(android.os.Looper.getMainLooper())
+    private val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-SA")
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+    }
+    fun start() {
+        if (!SpeechRecognizer.isRecognitionAvailable(ctx)) { onMsg("Speech recognition is not available on this phone."); return }
+        on = true; listen()
+    }
+    private fun again(ms: Long) { if (on) h.postDelayed({ listen() }, ms) }
+    private fun listen() {
+        if (!on) return
+        sr?.destroy()
+        val r = SpeechRecognizer.createSpeechRecognizer(ctx)
+        r.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(p: Bundle?) { onMsg("Listening... recite") }
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(v: Float) {}
+            override fun onBufferReceived(b: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onError(e: Int) {
+                when (e) {
+                    9 -> { on = false; onMsg("Microphone permission is needed.") }
+                    2, 4 -> { onMsg("Arabic recognition needs internet."); again(1500) }
+                    else -> again(300)
+                }
+            }
+            override fun onResults(b: Bundle?) {
+                b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { onText(it, true) }
+                again(200)
+            }
+            override fun onPartialResults(b: Bundle?) {
+                b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { if (it.isNotBlank()) onText(it, false) }
+            }
+            override fun onEvent(t: Int, b: Bundle?) {}
+        })
+        sr = r
+        r.startListening(intent)
+    }
+    fun stop() { on = false; h.removeCallbacksAndMessages(null); sr?.destroy(); sr = null }
+}
+
+@Composable
+fun Pill(label: String, onClick: () -> Unit, enabled: Boolean = true, strong: Boolean = false, selected: Boolean = false) {
+    val on = strong || selected
+    val bg = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer
+    val fg = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer
+    Box(Modifier.clip(RoundedCornerShape(8.dp)).background(bg.copy(alpha = if (enabled) 1f else 0.35f))
+        .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 10.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center) { Text(label, fontSize = 13.sp, maxLines = 1, color = fg) }
+}
+
+@Composable
+fun SizeRow(label: String, v: Float, lo: Float, hi: Float, set: (Float) -> Unit) =
+    Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("$label ${v.toInt()}", Modifier.width(130.dp), fontSize = 13.sp)
+        Pill("-", { set((v - 2f).coerceAtLeast(lo)) }); Pill("+", { set((v + 2f).coerceAtMost(hi)) })
+    }
+
 @Composable
 fun ToolItem(cfg: Cfg, k: String, label: String, d: Boolean) {
     val on = cfg.b(k, d)
@@ -347,7 +466,7 @@ fun ToolItem(cfg: Cfg, k: String, label: String, d: Boolean) {
 
 @Composable
 fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reciter>, students: List<Stu>,
-               onMark: (String, String) -> Unit, onBack: () -> Unit) {
+               onMark: (String, String) -> Unit, onNav: (Int) -> Unit, onSettings: () -> Unit, onBack: () -> Unit) {
     val ctx = LocalContext.current
     var ayahs by remember { mutableStateOf<List<Ayah>>(emptyList()) }
     var audio by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
@@ -355,6 +474,9 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
     var menu by remember { mutableStateOf(false) }
     var markFor by remember { mutableStateOf<String?>(null) }
     var nameInput by remember { mutableStateOf("") }
+    var tafKey by remember { mutableStateOf<String?>(null) }
+    var verseSel by remember { mutableStateOf<String?>(null) }
+    var wordSel by remember { mutableStateOf<String?>(null) }
     val marks = remember { mutableStateMapOf<String, Int>() }
     val revs = remember { mutableStateMapOf<String, Long>() }
     val mp = remember { MediaPlayer() }
@@ -370,7 +492,10 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
     val wbw = cfg.b("s_wbw", false); val wbwTa = cfg.b("s_wbwTa", false)
     val hide = cfg.b("s_hide", false); val showNum = cfg.b("s_num", true)
     val showAudio = cfg.b("s_audio", true); val showCheck = cfg.b("s_check", true)
+    val showTaf = cfg.b("s_taf", true)
     val teacher = cfg.b("s_teacher", false)
+    val view = cfg.s("s_view", "memorize")
+    val paged = view == "page" || (view == "memorize" && cfg.b("s_memPage", true))
 
     LaunchedEffect(s.id, recId) {
         try {
@@ -382,6 +507,28 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
             }
         } catch (e: Exception) { err = "Network error: ${e.message}" }
     }
+
+    // ----- pages -----
+    val lines = cfg.i("s_lines", 15)
+    val pages = remember(ayahs, lines) {
+        val budget = lines * 8.5
+        val out = ArrayList<List<Ayah>>(); var curP = ArrayList<Ayah>(); var w = 0
+        for (a in ayahs) {
+            val n = a.words.size.coerceAtLeast(1)
+            if (curP.isNotEmpty() && w + n > budget) { out.add(curP); curP = ArrayList(); w = 0 }
+            curP.add(a); w += n
+        }
+        if (curP.isNotEmpty()) out.add(curP)
+        out
+    }
+    var pg by remember(s.id) { mutableStateOf(prefs.getInt("pg_${s.id}", 0)) }
+    val pgi = pg.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+    val shownAyahs = if (paged && pages.isNotEmpty()) pages[pgi] else ayahs
+    val shownRef by rememberUpdatedState(shownAyahs)
+    val listState = rememberLazyListState()
+    fun goPage(n: Int) { pg = n.coerceIn(0, (pages.size - 1).coerceAtLeast(0)); prefs.edit().putInt("pg_${s.id}", pg).apply() }
+
+    // ----- audio player -----
     var cur by remember { mutableStateOf<String?>(null) }
     var st by remember { mutableStateOf(0) } // 0 idle, 1 playing, 2 paused, 3 loading
     var pass by remember { mutableStateOf(0) }
@@ -403,15 +550,25 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
             mp.setOnPreparedListener { it.start(); st = 1 }
             mp.setOnCompletionListener {
                 pass++
-                if (pass < cfg.i("s_repeat", 3)) { it.seekTo(0); it.start() } else { st = 0; pass = 0 }
+                if (pass < cfg.i("s_repeat", 3)) { it.seekTo(0); it.start() }
+                else {
+                    st = 0; pass = 0
+                    if (cfg.s("s_view", "memorize") != "memorize") { // reading views continue to the next verse
+                        val l = shownRef; val i = l.indexOfFirst { a -> a.key == key }
+                        if (i >= 0 && i + 1 < l.size) start(l[i + 1].key)
+                    }
+                }
             }
             mp.setOnErrorListener { _, _, _ -> st = 0; true }
             mp.prepareAsync()
         } catch (e: Exception) { st = 0 }
     }
     fun playBtn() {
-        if (st == 2) { mp.start(); st = 1 }
-        else if (st == 0) { start(cur ?: ayahs.firstOrNull()?.key ?: return) }
+        if (st == 2) { mp.start(); st = 1; return }
+        if (st == 0) {
+            val k = cur?.takeIf { c -> shownAyahs.any { it.key == c } } ?: shownAyahs.firstOrNull()?.key
+            if (k != null) start(k)
+        }
     }
     fun pauseBtn() { if (st == 1) { mp.pause(); st = 2 } }
     fun stopBtn() { try { mp.reset() } catch (e: Exception) { }; st = 0; pass = 0 }
@@ -438,6 +595,64 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
             dlBusy = false; refreshDl()
         }
     }
+
+    // ----- recitation check (microphone) -----
+    var reciteOn by remember { mutableStateOf(false) }
+    var rMsg by remember { mutableStateOf("") }
+    var rIdx by remember { mutableStateOf(0) }
+    var procd by remember { mutableStateOf(0) }
+    val wst = remember { mutableStateMapOf<String, List<Int>>() } // 0 waiting, 1 correct, 2 wrong
+    val tone = remember { android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 90) }
+    DisposableEffect(Unit) { onDispose { tone.release() } }
+    fun onSpeech(text: String, final: Boolean) {
+        val words = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val limit = if (final) words.size else words.size - 1
+        while (procd < limit) {
+            val a = shownRef.getOrNull(rIdx) ?: break
+            val exp = a.words.map { norm(it.ar) }
+            val stt = (wst[a.key] ?: List(exp.size) { 0 }).toMutableList()
+            val p = stt.indexOfFirst { it != 1 }
+            if (p < 0) { rIdx++; continue }
+            val w = norm(words[procd])
+            val two = if (procd + 1 < limit) w + norm(words[procd + 1]) else null
+            if (sim(w, exp[p])) { stt[p] = 1; procd++ }
+            else if (two != null && sim(two, exp[p])) { stt[p] = 1; procd += 2 }
+            else { stt[p] = 2; procd++; try { tone.startTone(android.media.ToneGenerator.TONE_PROP_NACK, 200) } catch (e: Exception) { } }
+            wst[a.key] = stt
+            if (stt.all { it == 1 }) {
+                rIdx++
+                if (rIdx >= shownRef.size) { reciteOn = false; rMsg = "Page complete" }
+            }
+        }
+        if (final) procd = 0
+    }
+    val recog = remember { Recog(ctx, { t, f -> onSpeech(t, f) }, { m -> rMsg = m }) }
+    DisposableEffect(Unit) { onDispose { recog.stop() } }
+    LaunchedEffect(reciteOn) { if (reciteOn) recog.start() else recog.stop() }
+    fun startRecite() { stopBtn(); wst.clear(); rIdx = 0; procd = 0; rMsg = "Starting..."; reciteOn = true }
+    val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) { startRecite() } else { rMsg = "Microphone permission is needed." } }
+    fun toggleRecite() {
+        if (reciteOn) { reciteOn = false; rMsg = "" }
+        else if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startRecite()
+        else micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
+    LaunchedEffect(pgi, view) { reciteOn = false; wst.clear(); listState.scrollToItem(0) }
+    LaunchedEffect(rIdx, reciteOn) { if (reciteOn && view == "memorize" && rIdx < shownAyahs.size) listState.animateScrollToItem(rIdx) }
+
+    // ----- previous / next -----
+    val canPrev = if (paged) !(pgi == 0 && s.id == 1) else s.id > 1
+    val canNext = if (paged) !(pgi >= pages.size - 1 && s.id == 114) else s.id < 114
+    fun prevBtn() {
+        stopBtn()
+        if (paged && pgi > 0) goPage(pgi - 1)
+        else if (s.id > 1) { if (paged) prefs.edit().putInt("pg_${s.id - 1}", 9999).apply(); onNav(-1) }
+    }
+    fun nextBtn() {
+        stopBtn()
+        if (paged && pgi < pages.size - 1) goPage(pgi + 1)
+        else if (s.id < 114) { if (paged) prefs.edit().putInt("pg_${s.id + 1}", 0).apply(); onNav(1) }
+    }
     fun toggle(key: String, i: Int) {
         val nu = (marks[key] ?: 0) xor (1 shl i)
         marks[key] = nu
@@ -445,133 +660,203 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
         if (i >= 2 && ((nu shr i) and 1) == 1) { e.putLong("rev_$key", today()); revs[key] = today() }
         e.apply()
     }
-    val pageMode = cfg.s("s_mode", "scroll") == "page"
-    val lines = cfg.i("s_lines", 15)
-    val pages = remember(ayahs, lines) {
-        val budget = lines * 8.5
-        val out = ArrayList<List<Ayah>>(); var curP = ArrayList<Ayah>(); var w = 0
-        for (a in ayahs) {
-            val n = a.words.size.coerceAtLeast(1)
-            if (curP.isNotEmpty() && w + n > budget) { out.add(curP); curP = ArrayList(); w = 0 }
-            curP.add(a); w += n
-        }
-        if (curP.isNotEmpty()) out.add(curP)
-        out
-    }
-    var pg by remember(s.id) { mutableStateOf(prefs.getInt("pg_${s.id}", 0)) }
-    val pgi = pg.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
-    val shownAyahs = if (pageMode && pages.isNotEmpty()) pages[pgi] else ayahs
-    val listState = rememberLazyListState()
-    LaunchedEffect(pgi, pageMode) { listState.scrollToItem(0) }
-    fun goPage(n: Int) { pg = n.coerceIn(0, (pages.size - 1).coerceAtLeast(0)); prefs.edit().putInt("pg_${s.id}", pg).apply() }
-    var tafKey by remember { mutableStateOf<String?>(null) }
-    val showTaf = cfg.b("s_taf", true)
     val done = ayahs.count { (((marks[it.key] ?: 0) shr 2) and 1) == 1 }
-    val memorized = ayahs.isNotEmpty() && done == ayahs.size
+    val curNum = cur?.substringAfter(":")?.toIntOrNull() ?: shownAyahs.firstOrNull()?.num ?: 1
 
-    Column(Modifier.statusBarsPadding().padding(horizontal = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onBack) { Text("Back") }
-            Column(Modifier.weight(1f)) {
-                Text("${s.id}. ${s.name}", style = MaterialTheme.typography.titleMedium)
-                Text(if (memorized) "Memorized - complete" else "Memorized $done/${ayahs.size}", fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.primary)
-            }
-            TextButton({ cfg.put("s_mode", if (pageMode) "scroll" else "page") }) { Text(if (pageMode) "Scroll view" else "Page view") }
+    Column(Modifier.statusBarsPadding()) {
+        // top bar 1: sura number, name, current verse / total
+        Surface(tonalElevation = 2.dp) {
+            Text("< ${s.id}, ${s.name}  ($curNum / ${s.count})", Modifier.fillMaxWidth().clickable { onBack() }.padding(12.dp),
+                style = MaterialTheme.typography.titleMedium)
+        }
+        // top bar 2: views, options, settings
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Pill("Memorize", { cfg.put("s_view", "memorize") }, selected = view == "memorize")
+            Pill("Page", { cfg.put("s_view", "page") }, selected = view == "page")
+            Pill("Scroll", { cfg.put("s_view", "scroll") }, selected = view == "scroll")
             Box {
-                TextButton({ menu = true }) { Text("Tools") }
+                Pill("Options", { menu = true })
                 DropdownMenu(menu, { menu = false }) {
+                    SizeRow("Arabic size", arSize, 18f, 48f) { cfg.put("s_ar", it) }
+                    if (view == "memorize") SizeRow("Translation size", trSize, 11f, 24f) { cfg.put("s_tr", it) }
+                    HorizontalDivider()
                     ToolItem(cfg, "s_en", "English translation", true)
                     ToolItem(cfg, "s_ta", "Tamil translation", true)
-                    ToolItem(cfg, "s_wbw", "Word by word: English", false)
-                    ToolItem(cfg, "s_wbwTa", "Word by word: Tamil", false)
-                    ToolItem(cfg, "s_hide", "Hide Arabic (test yourself)", false)
-                    ToolItem(cfg, "s_num", "Verse number", true)
-                    ToolItem(cfg, "s_audio", "Audio / Play button", true)
-                    ToolItem(cfg, "s_check", "Checklist", true)
-                    ToolItem(cfg, "s_taf", "Tafsir button", true)
-                    ToolItem(cfg, "s_tn", "Translator names", true)
-                }
-            }
-        }
-        if (cfg.b("s_tn", true)) Text("Translations: EN Sahih International" + (if (Api.taName.isNotEmpty()) " · TA ${Api.taName}" else ""), fontSize = 11.sp)
-        if (ayahs.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (dlBusy) dlMsg else if (dlCount == ayahs.size) "Audio saved offline" else "Audio offline: $dlCount/${ayahs.size}",
-                Modifier.weight(1f), fontSize = 12.sp)
-            if (dlBusy) TextButton({ dlJob?.cancel() }) { Text("Cancel") }
-            else {
-                if (dlCount < ayahs.size) TextButton({ download() }) { Text("Download audio") }
-                if (dlCount > 0) TextButton({ ayahs.forEach { localFile(it.key).delete() }; refreshDl() }) { Text("Delete") }
-            }
-        }
-        err?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (ayahs.isEmpty() && err == null) CircularProgressIndicator(Modifier.padding(24.dp))
-        if (pageMode && pages.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton({ goPage(pgi - 1) }, enabled = pgi > 0) { Text("Previous") }
-            Text("Page ${pgi + 1}/${pages.size}  (ayah ${pages[pgi].first().num}-${pages[pgi].last().num})", fontSize = 12.sp)
-            OutlinedButton({ goPage(pgi + 1) }, enabled = pgi < pages.size - 1) { Text("Next") }
-        }
-        LazyColumn(Modifier.weight(1f), state = listState, verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
-            items(shownAyahs, key = { it.key }) { a ->
-                var shown by remember(hide) { mutableStateOf(!hide) }
-                val mark = marks[a.key] ?: 0
-                val pins = students.filter { it.last == a.key }.joinToString { it.name }
-                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                    Column(Modifier.padding(12.dp)) {
-                        if (showNum) Text(a.key + (revs[a.key]?.let { "   · revised ${ago(it)}" } ?: ""), fontSize = 12.sp)
-                        if (pins.isNotEmpty()) Text("Last verse of: $pins", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
-                        if ((wbw || wbwTa) && shown) {
-                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    a.words.forEach { w -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(if (script == "Indo-Pak" && w.ind.isNotEmpty()) w.ind else w.ar, fontSize = (arSize * 0.9f).sp, fontFamily = family)
-                                        if (wbw && w.en.isNotEmpty()) Text(w.en, fontSize = (trSize * 0.8f).sp)
-                                        if (wbwTa) Text(w.ta.ifEmpty { "–" }, fontSize = (trSize * 0.8f).sp)
-                                    } }
-                                }
-                            }
-                            if (wbwTa && a.words.all { it.ta.isEmpty() })
-                                Text("Tamil word data not found. Settings → Import Tamil word file.", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
-                        } else Text(if (shown) (if (script == "Indo-Pak" && a.ind.isNotEmpty()) a.ind else a.ar) else "Tap to reveal",
-                            fontSize = arSize.sp, lineHeight = (arSize * (if (script == "Indo-Pak") 2.4f else 1.7f)).sp, fontFamily = family,
-                            textAlign = TextAlign.End, modifier = Modifier.fillMaxWidth().clickable { shown = !shown })
-                        Spacer(Modifier.height(6.dp))
-                        if (showEn) Text(a.en, fontSize = trSize.sp)
-                        if (showTa) Text(a.ta.ifEmpty { "(Tamil translation not available)" }, fontSize = trSize.sp)
-                        Row {
-                            if (showAudio) TextButton({ start(a.key) }) { Text("Play this ayah") }
-                            if (showTaf) TextButton({ tafKey = a.key }) { Text("Tafsir") }
-                        }
-                        if (showCheck) FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            CHECKS.forEachIndexed { i, label ->
-                                Row(Modifier.clickable { toggle(a.key, i) }.padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(((mark shr i) and 1) == 1, { toggle(a.key, i) }); Text(label, fontSize = 12.sp)
-                                }
-                            }
-                        }
-                        if (teacher) TextButton({ nameInput = ""; markFor = a.key }) { Text("Mark as student's last verse") }
+                    if (view == "memorize") {
+                        ToolItem(cfg, "s_wbw", "Word by word: English", false)
+                        ToolItem(cfg, "s_wbwTa", "Word by word: Tamil", false)
+                        ToolItem(cfg, "s_hide", "Hide Arabic (test yourself)", false)
+                        ToolItem(cfg, "s_num", "Verse number", true)
+                        ToolItem(cfg, "s_audio", "Play this ayah button", true)
+                        ToolItem(cfg, "s_check", "Checklist", true)
+                        ToolItem(cfg, "s_taf", "Tafsir button", true)
+                        ToolItem(cfg, "s_tn", "Translator names", true)
                     }
                 }
             }
+            Pill("Settings", onSettings)
         }
-        Surface(Modifier.fillMaxWidth(), tonalElevation = 3.dp) {
-            Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Ayah ${cur ?: ayahs.firstOrNull()?.key ?: "-"}: " + when (st) {
-                    1 -> "playing ${pass + 1}/$repeat"; 2 -> "paused"; 3 -> "loading..."; else -> "stopped" }, fontSize = 12.sp)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Button({ playBtn() }, Modifier.weight(1f)) { Text("Play") }
-                    OutlinedButton({ pauseBtn() }, Modifier.weight(1f)) { Text("Pause") }
-                    OutlinedButton({ stopBtn() }, Modifier.weight(1f)) { Text("Stop") }
+        err?.let { Text(it, Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.error) }
+        if (ayahs.isEmpty() && err == null) CircularProgressIndicator(Modifier.padding(24.dp))
+
+        if (view == "memorize") {
+            Column(Modifier.padding(horizontal = 12.dp)) {
+                if (cfg.b("s_tn", true)) Text("Translations: EN Sahih International" + (if (Api.taName.isNotEmpty()) " · TA ${Api.taName}" else ""), fontSize = 11.sp)
+                Text(if (memorizedAll(ayahs, marks)) "Memorized - complete" else "Memorized $done/${ayahs.size}", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                if (ayahs.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (dlBusy) dlMsg else if (dlCount == ayahs.size) "Audio saved offline" else "Audio offline: $dlCount/${ayahs.size}",
+                        Modifier.weight(1f), fontSize = 12.sp)
+                    if (dlBusy) TextButton({ dlJob?.cancel() }) { Text("Cancel") }
+                    else {
+                        if (dlCount < ayahs.size) TextButton({ download() }) { Text("Download audio") }
+                        if (dlCount > 0) TextButton({ ayahs.forEach { localFile(it.key).delete() }; refreshDl() }) { Text("Delete") }
+                    }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text("Repeat")
-                    OutlinedButton({ cfg.put("s_repeat", (repeat - 1).coerceAtLeast(1)) }) { Text("-") }
-                    Text("$repeat times", style = MaterialTheme.typography.titleMedium)
-                    OutlinedButton({ cfg.put("s_repeat", (repeat + 1).coerceAtMost(100)) }) { Text("+") }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill(if (reciteOn) "Stop recite check" else "Recite check (mic)", { toggleRecite() }, strong = reciteOn)
+                    Text(rMsg, fontSize = 11.sp)
+                }
+            }
+            LazyColumn(Modifier.weight(1f), state = listState, verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+                items(shownAyahs, key = { it.key }) { a ->
+                    var shown by remember(hide) { mutableStateOf(!hide) }
+                    val mark = marks[a.key] ?: 0
+                    val pins = students.filter { it.last == a.key }.joinToString { it.name }
+                    val ws = wst[a.key]
+                    val isCur = reciteOn && shownAyahs.getOrNull(rIdx)?.key == a.key
+                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor =
+                        if (isCur) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant)) {
+                        Column(Modifier.padding(12.dp)) {
+                            if (showNum) Text(a.key + (revs[a.key]?.let { "   · revised ${ago(it)}" } ?: ""), fontSize = 12.sp)
+                            if (pins.isNotEmpty()) Text("Last verse of: $pins", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                            if (reciteOn || ws != null) {
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        a.words.forEachIndexed { wi, w ->
+                                            val x = ws?.getOrNull(wi) ?: 0
+                                            Text(if (x == 0) "...." else (if (script == "Indo-Pak" && w.ind.isNotEmpty()) w.ind else w.ar),
+                                                fontSize = (arSize * 0.9f).sp, fontFamily = family,
+                                                color = when (x) { 1 -> Color(0xFF2E7D32); 2 -> Color(0xFFC62828); else -> LocalContentColor.current })
+                                        }
+                                    }
+                                }
+                            } else if ((wbw || wbwTa) && shown) {
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        a.words.forEach { w -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text(if (script == "Indo-Pak" && w.ind.isNotEmpty()) w.ind else w.ar, fontSize = (arSize * 0.9f).sp, fontFamily = family)
+                                            if (wbw && w.en.isNotEmpty()) Text(w.en, fontSize = (trSize * 0.8f).sp)
+                                            if (wbwTa) Text(w.ta.ifEmpty { "–" }, fontSize = (trSize * 0.8f).sp)
+                                        } }
+                                    }
+                                }
+                                if (wbwTa && a.words.all { it.ta.isEmpty() })
+                                    Text("Tamil word data not found. Settings → Import Tamil word file.", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
+                            } else Text(if (shown) (if (script == "Indo-Pak" && a.ind.isNotEmpty()) a.ind else a.ar) else "Tap to reveal",
+                                fontSize = arSize.sp, lineHeight = (arSize * (if (script == "Indo-Pak") 2.4f else 1.7f)).sp, fontFamily = family,
+                                textAlign = TextAlign.End, modifier = Modifier.fillMaxWidth().clickable { shown = !shown })
+                            Spacer(Modifier.height(6.dp))
+                            if (showEn) Text(a.en, fontSize = trSize.sp)
+                            if (showTa) Text(a.ta.ifEmpty { "(Tamil translation not available)" }, fontSize = trSize.sp)
+                            Row {
+                                if (showAudio) TextButton({ start(a.key) }) { Text("Play this ayah") }
+                                if (showTaf) TextButton({ tafKey = a.key }) { Text("Tafsir") }
+                            }
+                            if (showCheck) FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                CHECKS.forEachIndexed { i, label ->
+                                    Row(Modifier.clickable { toggle(a.key, i) }.padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(((mark shr i) and 1) == 1, { toggle(a.key, i) }); Text(label, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                            if (teacher) TextButton({ nameInput = ""; markFor = a.key }) { Text("Mark as student's last verse") }
+                        }
+                    }
+                }
+            }
+        } else {
+            // Page view / Scroll view: continuous Arabic like a printed mushaf
+            val hl = MaterialTheme.colorScheme.secondaryContainer
+            val pri = MaterialTheme.colorScheme.primary
+            val text = remember(shownAyahs, script, cur, st, hl, pri) {
+                buildAnnotatedString {
+                    shownAyahs.forEach { a ->
+                        val begin = length
+                        if (a.words.isEmpty()) append(a.ar + " ")
+                        a.words.forEachIndexed { wi, w ->
+                            pushStringAnnotation("w", "${a.key}|$wi")
+                            append((if (script == "Indo-Pak" && w.ind.isNotEmpty()) w.ind else w.ar) + " ")
+                            pop()
+                        }
+                        pushStringAnnotation("v", a.key)
+                        withStyle(SpanStyle(color = pri, fontWeight = FontWeight.Bold)) { append("(" + arabicNum(a.num) + ")") }
+                        pop()
+                        append(" ")
+                        if (a.key == cur && st != 0) addStyle(SpanStyle(background = hl), begin, length)
+                    }
+                }
+            }
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp)) {
+                ClickableText(text, Modifier.fillMaxWidth(),
+                    style = TextStyle(fontFamily = family, fontSize = arSize.sp,
+                        lineHeight = (arSize * (if (script == "Indo-Pak") 2.4f else 1.8f)).sp,
+                        textAlign = TextAlign.Justify, textDirection = TextDirection.Rtl, color = LocalContentColor.current),
+                    onClick = { off ->
+                        val v = text.getStringAnnotations("v", off, off).firstOrNull()
+                        if (v != null) verseSel = v.item
+                        else text.getStringAnnotations("w", off, off).firstOrNull()?.let { wordSel = it.item }
+                    })
+                if (paged && pages.isNotEmpty()) Text("Page ${pgi + 1} / ${pages.size}", Modifier.fillMaxWidth(), fontSize = 12.sp, textAlign = TextAlign.Center)
+                Text("Tap a verse number for translation and tafsir. Tap a word for its meaning.", Modifier.fillMaxWidth(), fontSize = 11.sp, textAlign = TextAlign.Center)
+            }
+        }
+
+        // bottom bar: previous | play pause stop | repeat - + | next
+        Surface(Modifier.fillMaxWidth(), tonalElevation = 3.dp) {
+            Column(Modifier.padding(horizontal = 6.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text((if (paged && pages.isNotEmpty()) "Page ${pgi + 1}/${pages.size}   " else "") + "Ayah ${cur ?: "-"}: " +
+                    when (st) { 1 -> "playing ${pass + 1}/$repeat"; 2 -> "paused"; 3 -> "loading..."; else -> "stopped" }, fontSize = 11.sp)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Pill("<", { prevBtn() }, enabled = canPrev)
+                    Pill("Play", { playBtn() }, strong = true)
+                    Pill("Pause", { pauseBtn() })
+                    Pill("Stop", { stopBtn() })
+                    Pill("-", { cfg.put("s_repeat", (repeat - 1).coerceAtLeast(1)) })
+                    Text("${repeat}x", fontSize = 13.sp)
+                    Pill("+", { cfg.put("s_repeat", (repeat + 1).coerceAtMost(100)) })
+                    Pill(">", { nextBtn() }, enabled = canNext)
                 }
             }
         }
+    }
+
+    // ----- popups -----
+    verseSel?.let { k ->
+        val a = ayahs.firstOrNull { it.key == k }
+        if (a != null) AlertDialog(onDismissRequest = { verseSel = null }, title = { Text("Verse $k") },
+            text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                Text(if (script == "Indo-Pak" && a.ind.isNotEmpty()) a.ind else a.ar, Modifier.fillMaxWidth(), fontSize = (arSize * 0.9f).sp,
+                    fontFamily = family, textAlign = TextAlign.End)
+                Spacer(Modifier.height(8.dp))
+                if (showEn || !showTa) Text(a.en, fontSize = trSize.sp)
+                if (showTa) Text(a.ta.ifEmpty { "(Tamil translation not available)" }, fontSize = trSize.sp)
+            } },
+            confirmButton = { TextButton({ tafKey = k; verseSel = null }) { Text("Tafsir") } },
+            dismissButton = { TextButton({ verseSel = null }) { Text("Close") } })
+    }
+    wordSel?.let { sel ->
+        val (k, wi) = sel.split("|")
+        val w = ayahs.firstOrNull { it.key == k }?.words?.getOrNull(wi.toInt())
+        if (w != null) AlertDialog(onDismissRequest = { wordSel = null }, title = { Text("Word ${wi.toInt() + 1} of verse $k") },
+            text = { Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(if (script == "Indo-Pak" && w.ind.isNotEmpty()) w.ind else w.ar, fontSize = (arSize * 1.2f).sp, fontFamily = family)
+                Spacer(Modifier.height(8.dp))
+                Text("English: " + w.en.ifEmpty { "not available" })
+                Text("Tamil: " + w.ta.ifEmpty { "not available (import the Tamil word file in Settings)" })
+            } },
+            confirmButton = { TextButton({ wordSel = null }) { Text("Close") } })
     }
     tafKey?.let { k ->
         val tid = cfg.i("s_tafsir", 0)
@@ -591,12 +876,15 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
             text = { Column {
                 OutlinedTextField(nameInput, { nameInput = it }, label = { Text("Student name") }, singleLine = true)
                 if (students.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    students.forEach { st -> AssistChip({ nameInput = st.name }, { Text(st.name) }) } }
+                    students.forEach { st2 -> AssistChip({ nameInput = st2.name }, { Text(st2.name) }) } }
             } },
             confirmButton = { TextButton({ if (nameInput.isNotBlank()) { onMark(nameInput, key); markFor = null } }) { Text("Save") } },
             dismissButton = { TextButton({ markFor = null }) { Text("Cancel") } })
     }
 }
+
+fun memorizedAll(ayahs: List<Ayah>, marks: Map<String, Int>) =
+    ayahs.isNotEmpty() && ayahs.all { (((marks[it.key] ?: 0) shr 2) and 1) == 1 }
 
 @Composable
 fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) =
@@ -658,11 +946,11 @@ fun SettingsScreen(cfg: Cfg, reciters: List<Reciter>, surahs: List<Surah>, tafsi
         SwitchRow("Show translator names", cfg.b("s_tn", true)) { cfg.put("s_tn", it) }
         Text("Choose which items show on the surah screen from the Tools menu at the top of each surah.", fontSize = 12.sp)
 
-        Head("Reading mode")
+        Head("Start in")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(cfg.s("s_mode", "scroll") == "scroll", { cfg.put("s_mode", "scroll") }, { Text("Whole surah (scroll)") })
-            FilterChip(cfg.s("s_mode", "scroll") == "page", { cfg.put("s_mode", "page") }, { Text("Pages") })
-        }
+            listOf("memorize" to "Memorize view", "page" to "Page view", "scroll" to "Scroll view").forEach { (k, n) ->
+                FilterChip(cfg.s("s_view", "memorize") == k, { cfg.put("s_view", k) }, { Text(n) }) } }
+        SwitchRow("Memorize view shows one page at a time", cfg.b("s_memPage", true)) { cfg.put("s_memPage", it) }
         Head("Lines per page: ${cfg.i("s_lines", 15)}")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(5, 8, 10, 15, 20, 30).forEach { n -> FilterChip(cfg.i("s_lines", 15) == n, { cfg.put("s_lines", n) }, { Text("$n") }) } }
