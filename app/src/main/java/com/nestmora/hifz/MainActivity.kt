@@ -3,6 +3,9 @@
 package com.nestmora.hifz
 
 import android.Manifest
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -113,7 +116,7 @@ import java.io.File
 import java.net.URL
 
 data class Surah(val id: Int, val name: String, val arabic: String, val count: Int)
-data class Word(val ar: String, val ind: String, val en: String, val ta: String = "")
+data class Word(val ar: String, val ind: String, val en: String, val ta: String = "", val page: Int = 0, val line: Int = 0)
 data class Ayah(val key: String, val num: Int, val ar: String, val ind: String, val en: String, val ta: String, val words: List<Word>,
                  val taj: List<List<Pair<String, String>>>? = null)
 data class Reciter(val id: Int, val name: String)
@@ -149,11 +152,11 @@ val BG_PALETTE = listOf(0xFFFFFFFF, 0xFFFFF8E1, 0xFFFFFDE7, 0xFFF4ECD8, 0xFFE8F5
 val FG_PALETTE = listOf(0xFF000000, 0xFF3B2F1E, 0xFF1B3A24, 0xFF12263A, 0xFF424242, 0xFFFFFFFF, 0xFFF5E9CF, 0xFFD7EBD3)
 
 val TAJ_COLORS: Map<String, Long> = mapOf(
-    "ham_wasl" to 0xFF757575, "slnt" to 0xFF9E9E9E, "laam_shamsiyah" to 0xFF607D8B,
-    "madda_normal" to 0xFFEF6C00, "madda_permissible" to 0xFFFFA000, "madda_necessary" to 0xFFD32F2F, "madda_obligatory" to 0xFF880E4F,
-    "qlq" to 0xFF1565C0, "ikhf" to 0xFF2E7D32, "ikhf_shfw" to 0xFF00796B, "iqlb" to 0xFF00ACC1, "ghn" to 0xFF7CB342,
-    "idgh_ghn" to 0xFF6A1B9A, "idgh_w_ghn" to 0xFFAB47BC, "idgh_mus" to 0xFF4527A0, "idgh_mutq" to 0xFF283593,
-    "idghm_shfw" to 0xFFE91E63, "idgh_shfw" to 0xFFE91E63)
+    "ham_wasl" to 0xFFAAAAAA, "slnt" to 0xFFAAAAAA, "laam_shamsiyah" to 0xFFAAAAAA,
+    "madda_normal" to 0xFF537FFF, "madda_permissible" to 0xFF4050FF, "madda_necessary" to 0xFF000EBC, "madda_obligatory" to 0xFF2144C1,
+    "qlq" to 0xFFDD0008, "ikhf" to 0xFF9400A8, "ikhf_shfw" to 0xFFD500B7, "iqlb" to 0xFF26BFFD, "ghn" to 0xFFFF7E1E,
+    "idgh_ghn" to 0xFF169777, "idgh_w_ghn" to 0xFF169200, "idgh_mus" to 0xFFA1A1A1, "idgh_mutq" to 0xFFA1A1A1,
+    "idghm_shfw" to 0xFF58B800, "idgh_shfw" to 0xFF58B800)
 val TAJ_KEYS = listOf("ham_wasl", "slnt", "laam_shamsiyah", "madda_normal", "madda_permissible", "madda_necessary", "madda_obligatory",
     "qlq", "ikhf", "ikhf_shfw", "iqlb", "ghn", "idgh_ghn", "idgh_w_ghn", "idgh_mus", "idgh_mutq", "idghm_shfw")
 val LH = mapOf("Amiri Quran" to 1.95f, "Scheherazade" to 1.8f, "Noto Naskh" to 1.85f, "Amiri" to 1.9f, "Lateef" to 1.75f,
@@ -170,11 +173,11 @@ fun toggleBm(p: SharedPreferences, l: List<String>, key: String): List<String> {
     p.edit().putString("bookmarks", JSONArray(out).toString()).apply(); return out
 }
 val TAJ_LEGEND: List<Pair<String, Long>> = listOf(
-    "Hamzat al-wasl (not pronounced when joined)" to 0xFF757575, "Silent letter" to 0xFF9E9E9E, "Lam shamsiyah (silent lam)" to 0xFF607D8B,
-    "Madd, natural (2 counts)" to 0xFFEF6C00, "Madd, permissible (2, 4 or 6)" to 0xFFFFA000, "Madd, necessary (6 counts)" to 0xFFD32F2F,
-    "Madd, obligatory connected (4 or 5)" to 0xFF880E4F, "Qalqalah" to 0xFF1565C0, "Ikhfa" to 0xFF2E7D32, "Ikhfa shafawi" to 0xFF00796B,
-    "Iqlab" to 0xFF00ACC1, "Ghunnah" to 0xFF7CB342, "Idgham with ghunnah" to 0xFF6A1B9A, "Idgham without ghunnah" to 0xFFAB47BC,
-    "Idgham mutajanisayn" to 0xFF4527A0, "Idgham mutaqaribayn" to 0xFF283593, "Idgham shafawi" to 0xFFE91E63)
+    "Hamzat al-wasl" to 0xFFAAAAAA, "Silent letter" to 0xFFAAAAAA, "Lam shamsiyah" to 0xFFAAAAAA,
+    "Madd, natural (2 counts)" to 0xFF537FFF, "Madd, permissible (2, 4 or 6)" to 0xFF4050FF, "Madd, necessary (6 counts)" to 0xFF000EBC,
+    "Madd, obligatory (4 or 5)" to 0xFF2144C1, "Qalqalah" to 0xFFDD0008, "Ikhfa" to 0xFF9400A8, "Ikhfa shafawi" to 0xFFD500B7,
+    "Iqlab" to 0xFF26BFFD, "Ghunnah" to 0xFFFF7E1E, "Idgham with ghunnah" to 0xFF169777, "Idgham without ghunnah" to 0xFF169200,
+    "Idgham mutajanisayn" to 0xFFA1A1A1, "Idgham mutaqaribayn" to 0xFFA1A1A1, "Idgham shafawi" to 0xFF58B800)
 
 // "<tajweed class=ham_wasl>x</tajweed>word ..." -> list of words, each a list of (text, rule); null if it does not match the word count
 fun parseTaj(raw: String?, n: Int): List<List<Pair<String, String>>>? {
@@ -277,8 +280,7 @@ object Api {
         taCache?.let { return it }
         val m = HashMap<String, String>()
         try {
-            val f = File(ctx.filesDir, "wbw_ta.json")
-            val txt = if (f.exists()) f.readText() else ctx.assets.open("wbw_ta.json").bufferedReader().readText()
+            val txt = ctx.assets.open("wbw_ta.json").bufferedReader().readText()
             val j = JSONObject(txt)
             for (k in j.keys()) { val v = j.get(k); m[k] = if (v is JSONObject) v.optString("text") else v.toString() }
         } catch (e: Exception) { }
@@ -335,14 +337,14 @@ object Api {
             val words = (0 until w.length()).map { w.getJSONObject(it) }.filter { it.optString("char_type_name") == "word" }
                 .map { Word(it.optString("text_uthmani"), it.optString("text_indopak"),
                     it.optJSONObject("translation")?.optString("text") ?: "",
-                    wta["$key:${it.optInt("position")}"] ?: "") }
+                    wta["$key:${it.optInt("position")}"] ?: "", it.optInt("page_number"), it.optInt("line_number")) }
             Ayah(key, o.getInt("verse_number"), o.getString("text_uthmani"), o.optString("text_indopak"), en, tam, words,
                 parseTaj(tj[key], words.size))
         }
     private suspend fun url(ctx: Context, id: Int, extra: String): JSONObject {
         val ta = try { tamilId(ctx) } catch (e: Exception) { null }
         val tr = if (ta != null) "20,$ta" else "20"
-        return get(ctx, "$B/verses/by_chapter/$id?language=en&words=true&word_fields=text_uthmani,text_indopak&fields=text_uthmani,text_indopak&translations=$tr&$extra")
+        return get(ctx, "$B/verses/by_chapter/$id?language=en&words=true&word_fields=text_uthmani,text_indopak,line_number,page_number&fields=text_uthmani,text_indopak&translations=$tr&$extra")
     }
     // First 30 verses only: small download so a long surah opens at once
     suspend fun firstChunk(ctx: Context, id: Int): List<Ayah> {
@@ -356,7 +358,9 @@ object Api {
             val dTa = async { taApi(ctx, id) }
             val dTj = async { tajweed(ctx, id) }
             val v = url(ctx, id, "per_page=300").getJSONArray("verses")
-            val wta = dTa.await() + taWords(ctx)
+            val tw = withContext(Dispatchers.IO) { taWords(ctx) }
+            val ta0 = dTa.await()
+            val wta = if (ta0.isEmpty()) tw else ta0 + tw
             val tj = dTj.await()
             withContext(Dispatchers.Default) { parse(v, wta, tj) }
         }
@@ -448,15 +452,6 @@ fun App(cfg: Cfg, prefs: SharedPreferences) {
     val keepOn = cfg.b("s_keepOn", false)
     SideEffect { view.keepScreenOn = keepOn }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) try {
-            val t = ctx.contentResolver.openInputStream(uri)!!.bufferedReader().readText()
-            JSONObject(t) // validate
-            File(ctx.filesDir, "wbw_ta.json").writeText(t)
-            Api.taCache = null
-            Toast.makeText(ctx, "Tamil word file imported. Reopen the surah.", Toast.LENGTH_LONG).show()
-        } catch (e: Exception) { Toast.makeText(ctx, "Invalid JSON file", Toast.LENGTH_LONG).show() }
-    }
     LaunchedEffect(Unit) {
         try { surahs = Api.surahs(ctx) } catch (e: Exception) { err = "Network error: ${e.message}" }
         reciters = try { Api.reciters(ctx) } catch (e: Exception) { emptyList() }
@@ -468,7 +463,7 @@ fun App(cfg: Cfg, prefs: SharedPreferences) {
         }
     }
     BackHandler(open != null || settings) { if (settings) settings = false else open = null }
-    if (settings) { SettingsScreen(cfg, reciters, surahs, tafsirs, { picker.launch(arrayOf("*/*")) }) { settings = false }; return }
+    if (settings) { SettingsScreen(cfg, reciters, surahs, tafsirs) { settings = false }; return }
     open?.let { s ->
         key(s.id) {
             AyahScreen(s, cfg, prefs, reciters, students, bookmarks, { k -> bookmarks = toggleBm(prefs, bookmarks, k) }, { n, k -> students = markStu(prefs, students, n, k) },
@@ -486,7 +481,6 @@ fun App(cfg: Cfg, prefs: SharedPreferences) {
             Pill("Today", { tab = 1 }, selected = t == 1, icon = Icons.Filled.History)
             if (teacher) Pill("Students", { tab = 2 }, selected = t == 2, icon = Icons.Filled.Description)
             Pill("Bookmarks", { tab = 3 }, selected = t == 3, icon = Icons.Filled.Bookmark)
-            Pill("Settings", { settings = true }, icon = Icons.Filled.Settings)
         }
         err?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
         when (t) {
@@ -692,10 +686,10 @@ fun Banner(modifier: Modifier, bg: Color, onBack: (() -> Unit)?, onSettings: (()
             drawLine(Color(0xFFC9A24B), Offset(lx, 0f), Offset(lx, h * 0.14f), 2.dp.toPx())
             drawRoundRect(Color(0xFFC9A24B), Offset(lx - 11.dp.toPx(), h * 0.14f), Size(22.dp.toPx(), 36.dp.toPx()), CornerRadius(7.dp.toPx()))
             drawCircle(Color(0xFFFFE9A0).copy(alpha = 0.85f), 7.dp.toPx(), Offset(lx, h * 0.14f + 18.dp.toPx()))
-            drawRoundRect(bg, Offset(0f, h - 30.dp.toPx()), Size(w, 70.dp.toPx()), CornerRadius(28.dp.toPx()))
+            drawRoundRect(bg, Offset(0f, h - 20.dp.toPx()), Size(w, 70.dp.toPx()), CornerRadius(24.dp.toPx()))
         }
-        Column(Modifier.align(Alignment.TopCenter).padding(top = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("القرآن الكريم", fontSize = 30.sp, fontFamily = FONTS_U[0].second, color = Color(0xFFE8C766))
+        Column(Modifier.align(Alignment.TopCenter).padding(top = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("القرآن الكريم", fontSize = 28.sp, lineHeight = 36.sp, fontFamily = FONTS_U[0].second, color = Color(0xFFE8C766))
             Text("The Holy Quran", fontSize = 12.sp, fontFamily = FontFamily.Serif, color = Color(0xFFF3E7C0))
         }
         if (onBack != null) Box(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 2.dp).size(38.dp)
@@ -881,6 +875,91 @@ fun ReadBlock(chunk: List<Ayah>, script: String, family: FontFamily, arSize: Flo
             textAlign = TextAlign.Justify, textDirection = TextDirection.Rtl, lineBreak = LineBreak.Paragraph, color = LocalContentColor.current))
 }
 
+data class MItem(val key: String, val idx: Int, val text: String, val segs: List<Pair<String, String>>?, val marker: Int = 0)
+data class MPage(val no: Int, val lines: List<List<MItem>>)
+
+// Real mushaf page and line numbers from the data; null if any word lacks them
+fun buildMushaf(ayahs: List<Ayah>): List<MPage>? {
+    if (ayahs.isEmpty()) return null
+    val byPage = LinkedHashMap<Int, java.util.TreeMap<Int, MutableList<MItem>>>()
+    for (a in ayahs) {
+        if (a.words.isEmpty()) return null
+        val tj = a.taj?.takeIf { it.size == a.words.size }
+        for (i in a.words.indices) {
+            val w = a.words[i]
+            if (w.page <= 0 || w.line <= 0) return null
+            val lines = byPage.getOrPut(w.page) { java.util.TreeMap() }
+            val ln = lines.getOrPut(w.line) { ArrayList() }
+            ln.add(MItem(a.key, i, w.ar, tj?.get(i)))
+            if (i == a.words.size - 1) ln.add(MItem(a.key, i, "", null, a.num))
+        }
+    }
+    return byPage.map { (no, lines) -> MPage(no, lines.values.toList()) }
+}
+
+@Composable
+fun MushafWord(w: MItem, fs: Float, lhm: Float, family: FontFamily, taj: Boolean, hlOn: Boolean, hl: Color, onTap: () -> Unit, onLong: () -> Unit) {
+    val ann = remember(w, taj) { buildAnnotatedString { val sg = if (taj) w.segs else null; if (sg != null) tajWord(sg) else append(w.text) } }
+    Text(ann, Modifier.background(if (hlOn) hl else Color.Transparent).pointerInput(w) { detectTapGestures(onTap = { onTap() }, onLongPress = { onLong() }) },
+        fontFamily = family, fontSize = fs.sp, lineHeight = (fs * lhm).sp, maxLines = 1, softWrap = false)
+}
+
+@Composable
+fun VerseMarker(num: Int, fs: Float, marked: Boolean, playing: Boolean, hl: Color, indic: Boolean, onTap: () -> Unit, onLong: () -> Unit) {
+    val bs = with(LocalDensity.current) { (fs * 1.0f).sp.toDp() }
+    val ring = if (marked) Gold else MaterialTheme.colorScheme.primary
+    Box(Modifier.size(bs).pointerInput(num) { detectTapGestures(onTap = { onTap() }, onLongPress = { onLong() }) }, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.matchParentSize()) {
+            if (playing) drawCircle(hl)
+            drawCircle(ring, radius = size.minDimension / 2 - 1.dp.toPx(), style = Stroke(width = 1.6.dp.toPx()))
+            drawCircle(Gold.copy(alpha = 0.7f), radius = size.minDimension / 2 - 4.dp.toPx(), style = Stroke(width = 1.dp.toPx()))
+        }
+        Text(if (indic) arabicNum(num) else num.toString(), fontSize = (fs * (if (indic) 0.4f else 0.36f)).sp, fontWeight = FontWeight.Bold,
+            color = ring, maxLines = 1, softWrap = false)
+    }
+}
+
+// One mushaf page: every printed line is one row, justified to the page width like the hard copy
+@Composable
+fun MushafPage(page: MPage, family: FontFamily, baseSize: Float, lh: Float, taj: Boolean, curKey: String?, playing: Boolean,
+               marked: Set<String>, indic: Boolean, onVerse: (String) -> Unit, onWord: (String) -> Unit, onLong: (String) -> Unit) {
+    val hl = MaterialTheme.colorScheme.secondaryContainer
+    val tm = rememberTextMeasurer()
+    val density = LocalDensity.current
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val availPx = with(density) { maxWidth.toPx() } * 0.985f
+        val fit = remember(page, baseSize, availPx, family) {
+            val st = TextStyle(fontFamily = family, fontSize = baseSize.sp)
+            val basePx = with(density) { baseSize.sp.toPx() }
+            val widths = page.lines.map { ln ->
+                val words = ln.filter { it.marker == 0 }.joinToString(" ") { it.text }
+                tm.measure(AnnotatedString(words), st).size.width + ln.count { it.marker > 0 } * basePx * 1.15f
+            }
+            val longest = widths.maxOrNull() ?: 1f
+            val f = if (longest > availPx) baseSize * availPx / longest else baseSize
+            Pair(f, widths.map { it * f / baseSize })
+        }
+        val fs = fit.first
+        val gap = with(density) { (fs * 0.28f).sp.toDp() }
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            Column(Modifier.fillMaxWidth()) {
+                page.lines.forEachIndexed { li, ln ->
+                    val full = fit.second[li] >= availPx * 0.8f
+                    Row(Modifier.fillMaxWidth(),
+                        horizontalArrangement = if (full) Arrangement.SpaceBetween else Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        ln.forEach { w ->
+                            val on = playing && w.key == curKey
+                            if (w.marker > 0) VerseMarker(w.marker, fs, w.key in marked, on, hl, indic, { onVerse(w.key) }, { onLong(w.key) })
+                            else MushafWord(w, fs, lh * 0.88f, family, taj, on, hl, { onWord("${w.key}|${w.idx}") }, { onLong(w.key) })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun Swatch(c: Color, selected: Boolean, onClick: () -> Unit) {
     Box(Modifier.size(38.dp).clip(CircleShape).background(c)
@@ -915,6 +994,7 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
     val family = fontFor(cfg)
     val lh = lhFor(cfg)
     val bmSet = remember(bookmarks) { bookmarks.toSet() }
+    val indic = cfg.b("s_indic", true)
     val arSize = cfg.f("s_ar", 26f)
     val trSize = cfg.f("s_tr", 14f)
     val showEn = cfg.b("s_en", true); val showTa = cfg.b("s_ta", true)
@@ -949,7 +1029,13 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
 
     // ----- pages -----
     val lines = cfg.i("s_lines", 15)
-    val pages = remember(ayahs, lines) { splitPages(ayahs, lines) }
+    val mush = remember(ayahs) { buildMushaf(ayahs) }
+    val pages = remember(ayahs, lines, mush) {
+        if (mush != null) mush.map { pg ->
+            val ks = HashSet<String>(); pg.lines.forEach { l -> l.forEach { ks.add(it.key) } }
+            ayahs.filter { it.key in ks }
+        } else splitPages(ayahs, lines)
+    }
     var pg by remember(s.id) { mutableStateOf(prefs.getInt("pg_${s.id}", 0)) }
     val pgi = pg.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
     val shownAyahs = if (paged && pages.isNotEmpty()) pages[pgi] else ayahs
@@ -1225,7 +1311,7 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
                                     }
                                 }
                                 if (wbwTa && a.words.all { it.ta.isEmpty() })
-                                    Text("Tamil word data not found. Settings → Import Tamil word file.", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
+                                    Text("Tamil word meaning not available for this verse.", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
                             } else if (shown && tajOn && a.taj != null) {
                                 val tjw = a.taj.orEmpty()
                                 val tt = remember(a.key) { buildAnnotatedString { tjw.forEachIndexed { i, w -> tajWord(w); if (i < tjw.size - 1) append(" ") } } }
@@ -1259,15 +1345,23 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp)) {
                     Box(Modifier.fillMaxWidth().shadow(3.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)).background(cardBg)
                         .border(1.dp, Gold.copy(alpha = 0.6f), RoundedCornerShape(18.dp)).padding(horizontal = 10.dp, vertical = 8.dp)) {
-                        ReadBlock(pages.getOrNull(p) ?: emptyList(), script, family, arSize, lh, tajOn, cur, st != 0, bmSet, { verseSel = it }, { wordSel = it }, { menuFor = it })
+                        val mpg = if (mush != null && script == "Uthmani") mush.getOrNull(p) else null
+                        if (mpg != null) MushafPage(mpg, family, arSize, lh, tajOn, cur, st != 0, bmSet, indic, { verseSel = it }, { wordSel = it }, { menuFor = it })
+                        else ReadBlock(pages.getOrNull(p) ?: emptyList(), script, family, arSize, lh, tajOn, cur, st != 0, bmSet, { verseSel = it }, { wordSel = it }, { menuFor = it })
                     }
-                    if (pages.isNotEmpty()) Text("${p + 1} / ${pages.size}", Modifier.fillMaxWidth().padding(top = 4.dp), fontSize = 10.sp, textAlign = TextAlign.Center)
+                    if (pages.isNotEmpty()) Text(if (mush != null && script == "Uthmani") "Page ${mush.getOrNull(p)?.no ?: ""}" else "${p + 1} / ${pages.size}", Modifier.fillMaxWidth().padding(top = 4.dp), fontSize = 10.sp, textAlign = TextAlign.Center)
                 }
             }
         } else {
             val chunks = remember(ayahs) { splitPages(ayahs, 30) }
             LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
-                items(chunks.size) { i -> ReadBlock(chunks[i], script, family, arSize, lh, tajOn, cur, st != 0, bmSet, { verseSel = it }, { wordSel = it }, { menuFor = it }) }
+                val ms = mush
+                if (ms != null && script == "Uthmani") items(ms.size) { i ->
+                    Column(Modifier.fillMaxWidth()) {
+                        MushafPage(ms[i], family, arSize, lh, tajOn, cur, st != 0, bmSet, indic, { verseSel = it }, { wordSel = it }, { menuFor = it })
+                        Text("Page ${ms[i].no}", Modifier.fillMaxWidth().padding(vertical = 6.dp), fontSize = 10.sp, textAlign = TextAlign.Center)
+                    }
+                } else items(chunks.size) { i -> ReadBlock(chunks[i], script, family, arSize, lh, tajOn, cur, st != 0, bmSet, { verseSel = it }, { wordSel = it }, { menuFor = it }) }
             }
         }
 
@@ -1339,8 +1433,8 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
             text = { Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(if (script == "Indo-Pak" && w.ind.isNotEmpty()) w.ind else w.ar, fontSize = (arSize * 1.2f).sp, fontFamily = family)
                 Spacer(Modifier.height(8.dp))
-                Text("English: " + w.en.ifEmpty { "not available" })
-                Text("Tamil: " + w.ta.ifEmpty { "not available (import the Tamil word file in Settings)" })
+                if (showEn || !showTa) Text(w.en.ifEmpty { "-" }, fontSize = (trSize * 1.15f).sp, textAlign = TextAlign.Center)
+                if (showTa) Text(w.ta.ifEmpty { "-" }, fontSize = (trSize * 1.15f).sp, textAlign = TextAlign.Center)
             } },
             confirmButton = { TextButton({ wordSel = null }) { Text("Close") } })
     }
@@ -1381,7 +1475,7 @@ fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) =
 fun Head(t: String) = Text(t, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
 
 @Composable
-fun SettingsScreen(cfg: Cfg, reciters: List<Reciter>, surahs: List<Surah>, tafsirs: List<Triple<Int, String, String>>, onImport: () -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(cfg: Cfg, reciters: List<Reciter>, surahs: List<Surah>, tafsirs: List<Triple<Int, String, String>>, onBack: () -> Unit) {
     var rm by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1443,6 +1537,7 @@ fun SettingsScreen(cfg: Cfg, reciters: List<Reciter>, surahs: List<Surah>, tafsi
 
         SwitchRow("Keep screen on", cfg.b("s_keepOn", false)) { cfg.put("s_keepOn", it) }
         SwitchRow("Swipe right for next page (Arabic book style)", cfg.b("s_swipeRtl", true)) { cfg.put("s_swipeRtl", it) }
+        SwitchRow("Verse markers in Arabic-Indic digits", cfg.b("s_indic", true)) { cfg.put("s_indic", it) }
         SwitchRow("Teacher mode (students tab, mark last verse)", cfg.b("s_teacher", false)) { cfg.put("s_teacher", it) }
         SwitchRow("Show translator names", cfg.b("s_tn", false)) { cfg.put("s_tn", it) }
         Text("Choose which items show on the surah screen from the Tools menu at the top of each surah.", fontSize = 12.sp)
@@ -1455,7 +1550,7 @@ fun SettingsScreen(cfg: Cfg, reciters: List<Reciter>, surahs: List<Surah>, tafsi
         Head("Lines per page: ${cfg.i("s_lines", 15)}")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(5, 8, 10, 15, 20, 30).forEach { n -> FilterChip(cfg.i("s_lines", 15) == n, { cfg.put("s_lines", n) }, { Text("$n") }) } }
-        Text("Pages are built from whole verses at about 8 to 9 words per line, so they are close to, but not identical with, the printed mushaf pages.", fontSize = 12.sp)
+        Text("Uthmani script uses the exact printed mushaf pages and lines. This setting is used only for Indo-Pak script or when page data is missing.", fontSize = 12.sp)
 
         Head("Tafsir")
         var tm by remember { mutableStateOf(false) }
@@ -1479,10 +1574,6 @@ fun SettingsScreen(cfg: Cfg, reciters: List<Reciter>, surahs: List<Surah>, tafsi
             if (job?.isActive == true) OutlinedButton({ job?.cancel() }) { Text("Cancel") }
         }
         if (prog.isNotEmpty()) Text(prog, fontSize = 12.sp)
-
-        Head("Tamil word by word")
-        Text("Import a JSON file {\"1:1:1\": \"meaning\", ...} (surah:ayah:word). Use data you have permission to use, for example from Darul Huda / TamililQuran.", fontSize = 12.sp)
-        OutlinedButton(onImport) { Text("Import Tamil word file") }
 
         Head("About")
         Text("Text, translations and audio come from the Quran.com API. Fonts: SIL Open Font License.", fontSize = 12.sp)
