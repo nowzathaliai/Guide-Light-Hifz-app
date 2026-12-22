@@ -3,6 +3,8 @@
 package com.nestmora.hifz
 
 import android.Manifest
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.Canvas
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -145,15 +147,17 @@ val BG_PALETTE = listOf(0xFFFFFFFF, 0xFFFFF8E1, 0xFFFFFDE7, 0xFFF4ECD8, 0xFFE8F5
 val FG_PALETTE = listOf(0xFF000000, 0xFF3B2F1E, 0xFF1B3A24, 0xFF12263A, 0xFF424242, 0xFFFFFFFF, 0xFFF5E9CF, 0xFFD7EBD3)
 
 val TAJ_COLORS: Map<String, Long> = mapOf(
-    "ham_wasl" to 0xFF9E9E9E, "slnt" to 0xFF9E9E9E, "laam_shamsiyah" to 0xFF9E9E9E,
-    "madda_normal" to 0xFFF57C00, "madda_permissible" to 0xFFFFA000, "madda_necessary" to 0xFFD32F2F, "madda_obligatory" to 0xFFC62828,
-    "qlq" to 0xFF1976D2, "ikhf" to 0xFF2E7D32, "ikhf_shfw" to 0xFF2E7D32,
-    "ghn" to 0xFF43A047, "idgh_ghn" to 0xFF43A047, "iqlb" to 0xFF00ACC1,
-    "idgh_w_ghn" to 0xFF7B1FA2, "idgh_mus" to 0xFF7B1FA2, "idgh_mutq" to 0xFF7B1FA2, "idgh_shfw" to 0xFF7B1FA2, "idghm_shfw" to 0xFF7B1FA2)
-val TAJ_LEGEND = listOf(
-    "Silent letter, hamzat wasl, lam shamsiyah" to 0xFF9E9E9E, "Madd, normal" to 0xFFF57C00, "Madd, permissible" to 0xFFFFA000,
-    "Madd, necessary" to 0xFFD32F2F, "Madd, obligatory" to 0xFFC62828, "Qalqalah" to 0xFF1976D2, "Ikhfa" to 0xFF2E7D32,
-    "Ghunnah, idgham with ghunnah" to 0xFF43A047, "Iqlab" to 0xFF00ACC1, "Idgham without ghunnah, shafawi, mutajanisayn" to 0xFF7B1FA2)
+    "ham_wasl" to 0xFF757575, "slnt" to 0xFF9E9E9E, "laam_shamsiyah" to 0xFF607D8B,
+    "madda_normal" to 0xFFEF6C00, "madda_permissible" to 0xFFFFA000, "madda_necessary" to 0xFFD32F2F, "madda_obligatory" to 0xFF880E4F,
+    "qlq" to 0xFF1565C0, "ikhf" to 0xFF2E7D32, "ikhf_shfw" to 0xFF00796B, "iqlb" to 0xFF00ACC1, "ghn" to 0xFF7CB342,
+    "idgh_ghn" to 0xFF6A1B9A, "idgh_w_ghn" to 0xFFAB47BC, "idgh_mus" to 0xFF4527A0, "idgh_mutq" to 0xFF283593,
+    "idghm_shfw" to 0xFFE91E63, "idgh_shfw" to 0xFFE91E63)
+val TAJ_LEGEND: List<Pair<String, Long>> = listOf(
+    "Hamzat al-wasl (not pronounced when joined)" to 0xFF757575, "Silent letter" to 0xFF9E9E9E, "Lam shamsiyah (silent lam)" to 0xFF607D8B,
+    "Madd, natural (2 counts)" to 0xFFEF6C00, "Madd, permissible (2, 4 or 6)" to 0xFFFFA000, "Madd, necessary (6 counts)" to 0xFFD32F2F,
+    "Madd, obligatory connected (4 or 5)" to 0xFF880E4F, "Qalqalah" to 0xFF1565C0, "Ikhfa" to 0xFF2E7D32, "Ikhfa shafawi" to 0xFF00796B,
+    "Iqlab" to 0xFF00ACC1, "Ghunnah" to 0xFF7CB342, "Idgham with ghunnah" to 0xFF6A1B9A, "Idgham without ghunnah" to 0xFFAB47BC,
+    "Idgham mutajanisayn" to 0xFF4527A0, "Idgham mutaqaribayn" to 0xFF283593, "Idgham shafawi" to 0xFFE91E63)
 
 // "<tajweed class=ham_wasl>x</tajweed>word ..." -> list of words, each a list of (text, rule); null if it does not match the word count
 fun parseTaj(raw: String?, n: Int): List<List<Pair<String, String>>>? {
@@ -175,10 +179,10 @@ fun parseTaj(raw: String?, n: Int): List<List<Pair<String, String>>>? {
         }
     }
     if (curW.isNotEmpty()) words.add(curW)
-    return if (words.size == n) words else null
+    return if (words.isNotEmpty()) words else null
 }
 fun AnnotatedString.Builder.tajWord(segs: List<Pair<String, String>>) {
-    segs.forEach { (t, c) -> val col = TAJ_COLORS[c]
+    segs.forEach { (t, c) -> val col = TAJ_COLORS[c] ?: (if (c.isNotEmpty() && c != "end") 0xFFE65100 else null)
         if (col != null) withStyle(SpanStyle(color = Color(col))) { append(t) } else append(t) }
 }
 fun splitPages(ayahs: List<Ayah>, lines: Int): List<List<Ayah>> {
@@ -396,7 +400,7 @@ fun delStu(p: SharedPreferences, list: List<Stu>, name: String): List<Stu> {
 class MainActivity : ComponentActivity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        window.statusBarColor = 0xFF062A22.toInt()
+        window.statusBarColor = 0xFF0B3B2E.toInt()
         val prefs = getSharedPreferences("p", 0)
         val cfg = Cfg(prefs)
         setContent {
@@ -639,10 +643,10 @@ fun DrawScope.cardArt(cardBg: Color, prim: Color) {
 
 @Composable
 fun Banner(modifier: Modifier, bg: Color, onBack: (() -> Unit)?, onSettings: (() -> Unit)?) {
-    Box(modifier.height(176.dp)) {
+    Box(modifier.height(120.dp)) {
         Canvas(Modifier.matchParentSize()) {
             val w = size.width; val h = size.height
-            drawRect(Brush.verticalGradient(listOf(Color(0xFF062A22), Color(0xFF0E4A3A), Color(0xFF2E7A60), Color(0xFFCDBB86)), 0f, h))
+            drawRect(Brush.verticalGradient(listOf(Color(0xFF0B3B2E), Color(0xFF0E4A3A), Color(0xFF2E7A60), Color(0xFFCDBB86)), 0f, h))
             listOf(0.08f to 0.12f, 0.22f to 0.3f, 0.35f to 0.1f, 0.45f to 0.32f, 0.62f to 0.08f, 0.72f to 0.25f,
                 0.86f to 0.12f, 0.94f to 0.34f, 0.14f to 0.5f, 0.8f to 0.45f).forEach { (x, y) ->
                 drawCircle(Color.White.copy(alpha = 0.85f), 1.6.dp.toPx(), Offset(w * x, h * y)) }
@@ -659,14 +663,14 @@ fun Banner(modifier: Modifier, bg: Color, onBack: (() -> Unit)?, onSettings: (()
             drawCircle(Color(0xFFFFE9A0).copy(alpha = 0.85f), 7.dp.toPx(), Offset(lx, h * 0.14f + 18.dp.toPx()))
             drawRoundRect(bg, Offset(0f, h - 30.dp.toPx()), Size(w, 70.dp.toPx()), CornerRadius(28.dp.toPx()))
         }
-        Column(Modifier.align(Alignment.TopCenter).padding(top = 26.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("القرآن الكريم", fontSize = 40.sp, fontFamily = FONTS_U[0].second, color = Color(0xFFE8C766))
-            Text("The Holy Quran", fontSize = 16.sp, fontFamily = FontFamily.Serif, color = Color(0xFFF3E7C0))
+        Column(Modifier.align(Alignment.TopCenter).padding(top = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("القرآن الكريم", fontSize = 30.sp, fontFamily = FONTS_U[0].second, color = Color(0xFFE8C766))
+            Text("The Holy Quran", fontSize = 12.sp, fontFamily = FontFamily.Serif, color = Color(0xFFF3E7C0))
         }
-        if (onBack != null) Box(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 2.dp).size(48.dp)
+        if (onBack != null) Box(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 2.dp).size(38.dp)
             .shadow(6.dp, CircleShape).clip(CircleShape).background(Color.White).clickable { onBack() }, contentAlignment = Alignment.Center) {
             Icon(Icons.Filled.ArrowBack, null, tint = Color(0xFF14503A)) }
-        if (onSettings != null) Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 2.dp).size(48.dp)
+        if (onSettings != null) Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 2.dp).size(38.dp)
             .shadow(6.dp, CircleShape).clip(CircleShape).background(Color.White).clickable { onSettings() }, contentAlignment = Alignment.Center) {
             Icon(Icons.Filled.Settings, null, tint = Color(0xFF14503A)) }
     }
@@ -685,17 +689,47 @@ fun Ornament() {
 }
 
 @Composable
-fun Pill(label: String, onClick: () -> Unit, enabled: Boolean = true, strong: Boolean = false, selected: Boolean = false, icon: ImageVector? = null) {
+fun Pill(label: String, onClick: () -> Unit, enabled: Boolean = true, strong: Boolean = false, selected: Boolean = false, icon: ImageVector? = null, small: Boolean = false) {
     val on = strong || selected
     val shape = RoundedCornerShape(50)
     val bg = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer
     val fg = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer
     Row(Modifier.shadow(if (enabled) 3.dp else 0.dp, shape).clip(shape).background(bg.copy(alpha = if (enabled) 1f else 0.35f))
         .border(1.dp, Gold.copy(alpha = if (on) 0f else 0.55f), shape)
-        .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 14.dp, vertical = 9.dp),
+        .clickable(enabled = enabled, onClick = onClick).padding(horizontal = if (small) 12.dp else 14.dp, vertical = if (small) 6.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
         if (icon != null) { Icon(icon, null, Modifier.size(18.dp), tint = fg); Spacer(Modifier.width(6.dp)) }
-        Text(label, fontSize = 13.sp, maxLines = 1, color = fg)
+        Text(label, fontSize = if (small) 12.sp else 13.sp, maxLines = 1, color = fg)
+    }
+}
+
+@Composable
+fun HeadIcon(icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
+    Box(Modifier.size(34.dp).clip(CircleShape).background(if (selected) Color(0x33FFFFFF) else Color.Transparent).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(20.dp), tint = if (selected) Color(0xFFE8C766) else Color.White) }
+}
+
+@Composable
+fun MiniBtn(icon: ImageVector, onClick: () -> Unit, enabled: Boolean = true, strong: Boolean = false) {
+    val bg = if (strong) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer
+    val fg = if (strong) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer
+    Box(Modifier.size(36.dp).shadow(if (enabled) 2.dp else 0.dp, CircleShape).clip(CircleShape).background(bg.copy(alpha = if (enabled) 1f else 0.4f))
+        .clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(20.dp), tint = fg) }
+}
+
+@Composable
+fun Modifier.swipePages(rtl: Boolean, onNext: () -> Unit, onPrev: () -> Unit): Modifier {
+    val nx by rememberUpdatedState(onNext)
+    val pv by rememberUpdatedState(onPrev)
+    return pointerInput(rtl) {
+        var total = 0f
+        detectHorizontalDragGestures(
+            onDragStart = { total = 0f },
+            onDragEnd = {
+                val th = 80.dp.toPx()
+                if (total > th) { if (rtl) nx() else pv() } else if (total < -th) { if (rtl) pv() else nx() }
+            },
+            onHorizontalDrag = { change, d -> change.consume(); total += d })
     }
 }
 
@@ -751,10 +785,16 @@ fun ReadBlock(chunk: List<Ayah>, script: String, family: FontFamily, arSize: Flo
             chunk.forEach { a ->
                 val begin = length
                 if (a.words.isEmpty()) append(a.ar + " ")
-                a.words.forEachIndexed { wi, w ->
+                val tjl = if (taj) a.taj else null
+                if (tjl != null && tjl.isNotEmpty()) {
+                    tjl.forEachIndexed { i, segs ->
+                        pushStringAnnotation("w", "${a.key}|${minOf(i, (a.words.size - 1).coerceAtLeast(0))}")
+                        tajWord(segs); append(" ")
+                        pop()
+                    }
+                } else a.words.forEachIndexed { wi, w ->
                     pushStringAnnotation("w", "${a.key}|$wi")
-                    val tj = if (taj) a.taj?.getOrNull(wi) else null
-                    if (tj != null) tajWord(tj) else append(if (script == "Indo-Pak" && w.ind.isNotEmpty()) w.ind else w.ar)
+                    append(if (script == "Indo-Pak" && w.ind.isNotEmpty()) w.ind else w.ar)
                     append(" ")
                     pop()
                 }
@@ -802,6 +842,7 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
     var verseSel by remember { mutableStateOf<String?>(null) }
     var wordSel by remember { mutableStateOf<String?>(null) }
     var speedMenu by remember { mutableStateOf<String?>(null) }
+    var legend by remember { mutableStateOf(false) }
     val marks = remember { mutableStateMapOf<String, Int>() }
     val revs = remember { mutableStateMapOf<String, Long>() }
     val mp = remember { MediaPlayer() }
@@ -821,6 +862,7 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
     val teacher = cfg.b("s_teacher", false)
     val tajOn = cfg.b("s_taj", false) && script == "Uthmani"
     val view = cfg.s("s_view", "memorize")
+    val swipeRtl = cfg.b("s_swipeRtl", true)
     val paged = view == "page" || (view == "memorize" && cfg.b("s_memPage", true))
 
     fun loadMarks() {
@@ -993,20 +1035,15 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
     val speedLabel = speedText(cfg.f("s_speed", 1f))
     val cardShape = RoundedCornerShape(28.dp)
     Column(Modifier.fillMaxSize()) {
-        Banner(Modifier.fillMaxWidth(), MaterialTheme.colorScheme.background, onBack, onSettings)
-        Row(Modifier.fillMaxWidth().clickable { onBack() }.padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("< ${s.id}, ${s.name}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.width(10.dp))
-            Text("($curNum / ${s.count})", style = MaterialTheme.typography.titleMedium)
-            Icon(Icons.Filled.ArrowDropDown, null)
-        }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Pill("Memorize", { cfg.put("s_view", "memorize") }, selected = view == "memorize", icon = Icons.Filled.MenuBook)
-            Pill("Page", { cfg.put("s_view", "page") }, selected = view == "page", icon = Icons.Filled.Description)
-            Pill("Scroll", { cfg.put("s_view", "scroll") }, selected = view == "scroll", icon = Icons.Filled.ViewDay)
+        Row(Modifier.fillMaxWidth().background(Color(0xFF0B3B2E)).height(44.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            HeadIcon(Icons.Filled.ArrowBack, false) { onBack() }
+            Text("${s.id}. ${s.name}  ($curNum/${s.count})", Modifier.weight(1f).clickable { onBack() }.padding(horizontal = 6.dp),
+                color = Color(0xFFE8C766), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            HeadIcon(Icons.Filled.MenuBook, view == "memorize") { cfg.put("s_view", "memorize") }
+            HeadIcon(Icons.Filled.Description, view == "page") { cfg.put("s_view", "page") }
+            HeadIcon(Icons.Filled.ViewDay, view == "scroll") { cfg.put("s_view", "scroll") }
             Box {
-                Pill("Options", { menu = true }, icon = Icons.Filled.Tune)
+                HeadIcon(Icons.Filled.Tune, false) { menu = true }
                 DropdownMenu(menu, { menu = false }) {
                     SizeRow("Arabic size", arSize, 18f, 48f) { cfg.put("s_ar", it) }
                     if (view == "memorize") SizeRow("Translation size", trSize, 11f, 24f) { cfg.put("s_tr", it) }
@@ -1014,6 +1051,7 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
                     ToolItem(cfg, "s_en", "English translation", true)
                     ToolItem(cfg, "s_ta", "Tamil translation", true)
                     ToolItem(cfg, "s_taj", "Tajweed colors (Uthmani script)", false)
+                    DropdownMenuItem({ Text("Tajweed colour guide") }, { menu = false; legend = true })
                     if (view == "memorize") {
                         ToolItem(cfg, "s_wbw", "Word by word: English", false)
                         ToolItem(cfg, "s_wbwTa", "Word by word: Tamil", false)
@@ -1022,42 +1060,35 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
                         ToolItem(cfg, "s_audio", "Play this ayah button", true)
                         ToolItem(cfg, "s_check", "Checklist", true)
                         ToolItem(cfg, "s_taf", "Tafsir button", true)
-                        ToolItem(cfg, "s_tn", "Translator names", true)
+                        ToolItem(cfg, "s_tn", "Translator names", false)
                     }
+                    HorizontalDivider()
+                    DropdownMenuItem({ Text(if (dlBusy) "Cancel audio download" else if (ayahs.isNotEmpty() && dlCount == ayahs.size) "Audio saved offline" else "Download audio, this surah ($dlCount/${ayahs.size} saved)") },
+                        { menu = false; if (dlBusy) dlJob?.cancel() else if (ayahs.isNotEmpty() && dlCount < ayahs.size) download() })
+                    if (dlCount > 0 && !dlBusy) DropdownMenuItem({ Text("Delete saved audio of this surah") },
+                        { menu = false; ayahs.forEach { localFile(it.key).delete() }; refreshDl() })
                 }
             }
-            Pill("Settings", onSettings, icon = Icons.Filled.Settings)
+            HeadIcon(Icons.Filled.Settings, false) { onSettings() }
         }
+        if (dlBusy) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
         err?.let { Text(it, Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.error) }
         if (ayahs.isEmpty() && err == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 12.dp))
 
         if (view == "memorize") {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (cfg.b("s_tn", true)) Text("Translations: EN Sahih International" + (if (Api.taName.isNotEmpty()) " · TA ${Api.taName}" else ""), fontSize = 12.sp)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(progress = { if (ayahs.isEmpty()) 0f else done.toFloat() / ayahs.size }, modifier = Modifier.size(34.dp), strokeWidth = 4.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Text(if (memorizedAll(ayahs, marks)) "Memorized - complete" else "Memorized $done / ${ayahs.size}", fontSize = 14.sp)
-                }
-                if (ayahs.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.VolumeUp, null, Modifier.size(22.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text(if (dlBusy) dlMsg else if (dlCount == ayahs.size) "Audio saved offline" else "Audio offline: $dlCount / ${ayahs.size}",
-                        Modifier.weight(1f), fontSize = 13.sp)
-                    if (dlBusy) Pill("Cancel", { dlJob?.cancel() })
-                    else {
-                        if (dlCount < ayahs.size) Pill("Download audio", { download() }, icon = Icons.Filled.Download)
-                        if (dlCount > 0) { Spacer(Modifier.width(6.dp)); Pill("Delete", { ayahs.forEach { localFile(it.key).delete() }; refreshDl() }) }
-                    }
-                }
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Pill(if (reciteOn) "Stop recite check" else "Recite check (mic)", { toggleRecite() }, strong = reciteOn,
-                        icon = if (reciteOn) Icons.Filled.Stop else Icons.Filled.Mic)
-                }
-                if (rMsg.isNotEmpty()) Text(rMsg, Modifier.fillMaxWidth(), fontSize = 11.sp, textAlign = TextAlign.Center)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(progress = { if (ayahs.isEmpty()) 0f else done.toFloat() / ayahs.size }, modifier = Modifier.size(22.dp), strokeWidth = 3.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(if (memorizedAll(ayahs, marks)) "Memorized - complete" else "Memorized $done / ${ayahs.size}", fontSize = 13.sp)
+                Spacer(Modifier.weight(1f))
+                Pill(if (reciteOn) "Stop recite" else "Recite check", { toggleRecite() }, strong = reciteOn, small = true)
             }
-            LazyColumn(Modifier.weight(1f), state = listState, verticalArrangement = Arrangement.spacedBy(14.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
+            if (cfg.b("s_tn", false)) Text("Translations: EN Sahih International" + (if (Api.taName.isNotEmpty()) " · TA ${Api.taName}" else ""),
+                Modifier.padding(horizontal = 14.dp), fontSize = 11.sp)
+            if (rMsg.isNotEmpty()) Text(rMsg, Modifier.fillMaxWidth(), fontSize = 11.sp, textAlign = TextAlign.Center)
+            LazyColumn((if (paged) Modifier.weight(1f).swipePages(swipeRtl, { nextBtn() }, { prevBtn() }) else Modifier.weight(1f)),
+                state = listState, verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
                 items(shownAyahs, key = { it.key }) { a ->
                     var shown by remember(hide) { mutableStateOf(!hide) }
                     val mark = marks[a.key] ?: 0
@@ -1153,46 +1184,45 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
                 }
             }
         } else if (view == "page") {
-            Crossfade(targetState = pgi, modifier = Modifier.weight(1f)) { p ->
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp)) {
-                    Box(Modifier.fillMaxWidth().shadow(4.dp, RoundedCornerShape(24.dp)).clip(RoundedCornerShape(24.dp)).background(cardBg)
-                        .border(1.dp, Gold.copy(alpha = 0.6f), RoundedCornerShape(24.dp)).padding(14.dp)) {
+            Crossfade(targetState = pgi, modifier = Modifier.weight(1f).swipePages(swipeRtl, { nextBtn() }, { prevBtn() })) { p ->
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp)) {
+                    Box(Modifier.fillMaxWidth().shadow(3.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)).background(cardBg)
+                        .border(1.dp, Gold.copy(alpha = 0.6f), RoundedCornerShape(18.dp)).padding(horizontal = 10.dp, vertical = 8.dp)) {
                         ReadBlock(pages.getOrNull(p) ?: emptyList(), script, family, arSize, tajOn, cur, st != 0, { verseSel = it }, { wordSel = it })
                     }
-                    if (pages.isNotEmpty()) Text("Page ${p + 1} / ${pages.size}", Modifier.fillMaxWidth().padding(top = 8.dp), fontSize = 12.sp, textAlign = TextAlign.Center)
-                    Text("Tap a verse number for translation and tafsir. Tap a word for its meaning.", Modifier.fillMaxWidth(), fontSize = 11.sp, textAlign = TextAlign.Center)
+                    if (pages.isNotEmpty()) Text("${p + 1} / ${pages.size}", Modifier.fillMaxWidth().padding(top = 4.dp), fontSize = 10.sp, textAlign = TextAlign.Center)
                 }
             }
         } else {
             val chunks = remember(ayahs) { splitPages(ayahs, 30) }
-            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
                 items(chunks.size) { i -> ReadBlock(chunks[i], script, family, arSize, tajOn, cur, st != 0, { verseSel = it }, { wordSel = it }) }
-                item { Text("Tap a verse number for translation and tafsir. Tap a word for its meaning.", Modifier.fillMaxWidth(), fontSize = 11.sp, textAlign = TextAlign.Center) }
             }
         }
 
-        // bottom bar: previous | play pause stop | repeat - + | next
-        Surface(Modifier.fillMaxWidth().shadow(10.dp, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)),
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.padding(horizontal = 8.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text((if (paged && pages.isNotEmpty()) "Page ${pgi + 1}/${pages.size}   " else "") + "Ayah ${cur ?: "-"}: " +
-                    when (st) { 1 -> "playing ${pass + 1}/$repeat"; 2 -> "paused"; 3 -> "loading..."; else -> "stopped" }, fontSize = 11.sp)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    BarBtn(Icons.Filled.ArrowBack, null, { prevBtn() }, enabled = canPrev)
-                    BarBtn(Icons.Filled.PlayArrow, "Play", { playBtn() }, strong = true)
-                    BarBtn(Icons.Filled.Pause, "Pause", { pauseBtn() })
-                    BarBtn(Icons.Filled.Stop, "Stop", { stopBtn() })
-                    BarBtn(Icons.Filled.Remove, null, { cfg.put("s_repeat", (repeat - 1).coerceAtLeast(1)) })
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Filled.Speed, null, Modifier.size(18.dp)); Text("${repeat}x", fontSize = 12.sp) }
-                    BarBtn(Icons.Filled.Add, null, { cfg.put("s_repeat", (repeat + 1).coerceAtMost(100)) })
-                    BarBtn(Icons.Filled.ArrowForward, null, { nextBtn() }, enabled = canNext)
-                }
+        // slim footer: previous | play pause stop | repeat - + | next
+        Surface(Modifier.fillMaxWidth().shadow(8.dp), color = MaterialTheme.colorScheme.background) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                MiniBtn(Icons.Filled.ArrowBack, { prevBtn() }, enabled = canPrev)
+                MiniBtn(Icons.Filled.PlayArrow, { playBtn() }, strong = true)
+                MiniBtn(Icons.Filled.Pause, { pauseBtn() })
+                MiniBtn(Icons.Filled.Stop, { stopBtn() })
+                MiniBtn(Icons.Filled.Remove, { cfg.put("s_repeat", (repeat - 1).coerceAtLeast(1)) })
+                Text("${repeat}x", fontSize = 13.sp)
+                MiniBtn(Icons.Filled.Add, { cfg.put("s_repeat", (repeat + 1).coerceAtMost(100)) })
+                MiniBtn(Icons.Filled.ArrowForward, { nextBtn() }, enabled = canNext)
             }
         }
     }
 
     // ----- popups -----
+    if (legend) AlertDialog(onDismissRequest = { legend = false }, title = { Text("Tajweed colour guide") },
+        text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            TAJ_LEGEND.forEach { (n, c) -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(16.dp).clip(CircleShape).background(Color(c))); Spacer(Modifier.width(10.dp)); Text(n, fontSize = 13.sp) } }
+        } },
+        confirmButton = { TextButton({ legend = false }) { Text("Close") } })
     verseSel?.let { k ->
         val a = ayahs.firstOrNull { it.key == k }
         if (a != null) AlertDialog(onDismissRequest = { verseSel = null }, title = { Text("Verse $k") },
@@ -1316,8 +1346,9 @@ fun SettingsScreen(cfg: Cfg, reciters: List<Reciter>, surahs: List<Surah>, tafsi
             listOf(1, 2, 3, 5, 7, 14).forEach { d -> FilterChip(cfg.i("s_revDays", 3) == d, { cfg.put("s_revDays", d) }, { Text("$d d") }) } }
 
         SwitchRow("Keep screen on", cfg.b("s_keepOn", false)) { cfg.put("s_keepOn", it) }
+        SwitchRow("Swipe right for next page (Arabic book style)", cfg.b("s_swipeRtl", true)) { cfg.put("s_swipeRtl", it) }
         SwitchRow("Teacher mode (students tab, mark last verse)", cfg.b("s_teacher", false)) { cfg.put("s_teacher", it) }
-        SwitchRow("Show translator names", cfg.b("s_tn", true)) { cfg.put("s_tn", it) }
+        SwitchRow("Show translator names", cfg.b("s_tn", false)) { cfg.put("s_tn", it) }
         Text("Choose which items show on the surah screen from the Tools menu at the top of each surah.", fontSize = 12.sp)
 
         Head("Start in")
