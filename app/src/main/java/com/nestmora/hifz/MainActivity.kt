@@ -175,8 +175,14 @@ fun mkShadow(c: Color, px: Float): Shadow? = if (px > 0f) Shadow(c, Offset(px, 0
 fun boldPxFor(level: Int, density: Float): Float = when (level) { 0 -> 0f; 1 -> 0.45f * density; else -> 0.9f * density }
 val TAJ_KEYS = listOf("ham_wasl", "slnt", "laam_shamsiyah", "madda_normal", "madda_permissible", "madda_necessary", "madda_obligatory",
     "qlq", "ikhf", "ikhf_shfw", "iqlb", "ghn", "idgh_ghn", "idgh_w_ghn", "idgh_mus", "idgh_mutq", "idghm_shfw")
-val LH = mapOf("Amiri Quran" to 1.95f, "Scheherazade" to 1.8f, "Noto Naskh" to 1.85f, "Amiri" to 1.9f, "Lateef" to 1.75f,
-    "Noto Sans Arabic" to 1.75f, "Noto Kufi" to 1.8f, "Noto Nastaliq" to 2.5f, "Gulzar Nastaliq" to 2.6f)
+val LH = mapOf("Amiri Quran" to 1.95f, "Scheherazade" to 1.8f, "Noto Naskh" to 1.85f, "Amiri" to 1.9f, "Lateef" to 1.5f,
+    "Noto Sans Arabic" to 1.75f, "Noto Kufi" to 1.85f, "Noto Nastaliq" to 2.2f, "Gulzar Nastaliq" to 2.3f)
+val FS = mapOf("Amiri Quran" to 1.0f, "Scheherazade" to 0.98f, "Noto Naskh" to 0.99f, "Amiri" to 1.0f, "Lateef" to 1.3f,
+    "Noto Sans Arabic" to 0.96f, "Noto Kufi" to 0.9f, "Noto Nastaliq" to 1.15f, "Gulzar Nastaliq" to 1.15f)
+fun fscaleFor(cfg: Cfg): Float {
+    val sc = cfg.s("s_script", "Uthmani"); val l = fontList(sc)
+    return FS[l[cfg.i(fontKey(sc), 0).coerceIn(0, l.size - 1)].first] ?: 1f
+}
 fun lhFor(cfg: Cfg): Float {
     val sc = cfg.s("s_script", "Uthmani"); val l = fontList(sc)
     return LH[l[cfg.i(fontKey(sc), 0).coerceIn(0, l.size - 1)].first] ?: 1.9f
@@ -935,59 +941,98 @@ fun MushafWord(w: MItem, fs: Float, lhm: Float, family: FontFamily, taj: Boolean
         style = TextStyle(shadow = mkShadow(color, boldPx)))
 }
 
-// Verse-end rosette with the number inside, like the printed mushaf
+// Verse-end marker: eight-pointed star with a ringed medallion and the number inside
 @Composable
 fun VerseMarker(num: Int, fs: Float, lineDp: Dp, marked: Boolean, playing: Boolean, hl: Color, indic: Boolean, onTap: () -> Unit, onLong: () -> Unit) {
     val bs = with(LocalDensity.current) { (fs * 1.3f).sp.toDp() }
-    val petal = if (marked) Gold else Color(0xFFD81B8A)
+    val accent = if (marked) Gold else MaterialTheme.colorScheme.primary
+    val face = MaterialTheme.colorScheme.background
     val txt = if (indic) arabicNum(num) else num.toString()
     Box(Modifier.height(lineDp).pointerInput(num) { detectTapGestures(onTap = { onTap() }, onLongPress = { onLong() }) }, contentAlignment = Alignment.Center) {
         Box(Modifier.size(bs), contentAlignment = Alignment.Center) {
             Canvas(Modifier.matchParentSize()) {
                 val r = size.minDimension / 2
                 if (playing) drawCircle(hl, r)
-                for (k in 0 until 12) {
-                    val ang = k * (Math.PI * 2 / 12)
-                    drawCircle(petal, r * 0.17f, Offset(center.x + (r * 0.8f * Math.cos(ang)).toFloat(), center.y + (r * 0.8f * Math.sin(ang)).toFloat()))
+                val star = Path().apply {
+                    for (k in 0 until 16) {
+                        val ang = k * Math.PI / 8 - Math.PI / 2
+                        val rad = if (k % 2 == 0) r * 0.98f else r * 0.78f
+                        val x = center.x + (rad * Math.cos(ang)).toFloat(); val y = center.y + (rad * Math.sin(ang)).toFloat()
+                        if (k == 0) moveTo(x, y) else lineTo(x, y)
+                    }
+                    close()
                 }
-                drawCircle(Color.White, r * 0.68f)
-                drawCircle(Color(0xFF1AA59A), r * 0.68f, style = Stroke(width = 1.4.dp.toPx()))
+                drawPath(star, Gold.copy(alpha = 0.28f))
+                drawPath(star, Gold, style = Stroke(width = 1.2.dp.toPx()))
+                drawCircle(face, r * 0.62f)
+                drawCircle(accent, r * 0.62f, style = Stroke(width = 1.5.dp.toPx()))
             }
-            Text(txt, fontSize = (fs * (if (txt.length >= 3) 0.4f else if (txt.length == 2) 0.5f else 0.58f)).sp, fontWeight = FontWeight.Bold,
-                color = Color(0xFF0B3B2E), maxLines = 1, softWrap = false)
+            Text(txt, fontSize = (fs * (if (txt.length >= 3) 0.34f else if (txt.length == 2) 0.44f else 0.5f)).sp, fontWeight = FontWeight.Bold,
+                color = accent, maxLines = 1, softWrap = false)
         }
     }
 }
 
-// One mushaf page: every printed line is one row, stretched to the page width. The size setting scales it; bigger text wraps.
+// One mushaf page. Same size for every font. If every printed line fits it is drawn line by line,
+// otherwise the page text is packed into evenly filled rows so there are no big gaps.
 @Composable
-fun MushafPage(page: MPage, family: FontFamily, baseSize: Float, lh: Float, taj: Boolean, curKey: String?, playing: Boolean,
+fun MushafPage(page: MPage, family: FontFamily, baseSize: Float, fontScale: Float, lh: Float, taj: Boolean, curKey: String?, playing: Boolean,
                marked: Set<String>, indic: Boolean, color: Color, boldPx: Float, onVerse: (String) -> Unit, onWord: (String) -> Unit, onLong: (String) -> Unit) {
     val hl = MaterialTheme.colorScheme.secondaryContainer
     val tm = rememberTextMeasurer()
     val density = LocalDensity.current
+    val refFamily = FONTS_U[0].second
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val availPx = with(density) { maxWidth.toPx() } * 0.985f
         val ref = 26f
-        val fit = remember(page, availPx, family) {
-            val st = TextStyle(fontFamily = family, fontSize = ref.sp)
+        // Amiri Quran is the reference: it sets the page size, so all fonts get the same size
+        val info = remember(page, availPx) {
+            val st = TextStyle(fontFamily = refFamily, fontSize = ref.sp)
             val refPx = with(density) { ref.sp.toPx() }
-            val widths = page.lines.map { ln ->
+            val ws = page.lines.map { ln ->
                 val words = ln.filter { it.marker == 0 }.joinToString(" ") { it.text }
                 tm.measure(AnnotatedString(words), st).size.width + ln.count { it.marker > 0 } * refPx * 1.35f
             }
-            val longest = widths.maxOrNull() ?: 1f
-            Pair((ref * availPx / longest).coerceAtMost(46f), widths)
+            val longest = ws.maxOrNull() ?: 1f
+            Pair((ref * availPx / longest).coerceAtMost(46f), ws.map { it / longest })
         }
-        val fs = fit.first * (baseSize / 26f)
+        val fs = info.first * (baseSize / 26f) * fontScale
         val gap = with(density) { (fs * 0.28f).sp.toDp() }
         val lineDp = with(density) { (fs * lh * 0.88f).sp.toDp() }
+        val lay = remember(page, fs, availPx, family) {
+            val st = TextStyle(fontFamily = family, fontSize = fs.sp)
+            val fsPx = with(density) { fs.sp.toPx() }
+            val items = page.lines.flatten()
+            val widths = items.map { if (it.marker > 0) fsPx * 1.3f else tm.measure(AnnotatedString(it.text), st).size.width.toFloat() }
+            val space = fsPx * 0.25f
+            var k = 0
+            val natural = page.lines.map { ln -> var w = 0f; for (j in ln.indices) w += widths[k + j]; k += ln.size; w + space * (ln.size - 1) }
+            if (natural.all { it <= availPx }) Pair(page.lines, info.second.map { if (it >= 0.8f) 0 else 1 })
+            else {
+                val rowsIdx = ArrayList<ArrayList<Int>>()
+                var curIdx = ArrayList<Int>(); var curW = 0f
+                for (i in items.indices) {
+                    val w = widths[i]
+                    if (curIdx.isNotEmpty() && curW + space + w > availPx) {
+                        if (items[i].marker > 0 && curIdx.size > 1) {
+                            val last = curIdx.removeAt(curIdx.size - 1)
+                            rowsIdx.add(curIdx); curIdx = arrayListOf(last); curW = widths[last]
+                        } else { rowsIdx.add(curIdx); curIdx = ArrayList(); curW = 0f }
+                    }
+                    curW += (if (curIdx.isEmpty()) 0f else space) + w
+                    curIdx.add(i)
+                }
+                if (curIdx.isNotEmpty()) rowsIdx.add(curIdx)
+                Pair(rowsIdx.map { r -> r.map { items[it] } }, rowsIdx.indices.map { if (it < rowsIdx.size - 1) 0 else 2 })
+            }
+        }
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             Column(Modifier.fillMaxWidth()) {
-                page.lines.forEachIndexed { li, ln ->
-                    val full = fit.second[li] * fs / ref >= availPx * 0.8f
-                    FlowRow(Modifier.fillMaxWidth(),
-                        horizontalArrangement = if (full) Arrangement.SpaceBetween else Arrangement.spacedBy(gap, Alignment.CenterHorizontally)) {
+                lay.first.forEachIndexed { li, ln ->
+                    val mode = lay.second[li]
+                    Row(Modifier.fillMaxWidth(),
+                        horizontalArrangement = when (mode) { 0 -> Arrangement.SpaceBetween; 1 -> Arrangement.spacedBy(gap, Alignment.CenterHorizontally); else -> Arrangement.spacedBy(gap) },
+                        verticalAlignment = Alignment.CenterVertically) {
                         ln.forEach { w ->
                             val on = playing && w.key == curKey
                             if (w.marker > 0) VerseMarker(w.marker, fs, lineDp, w.key in marked, on, hl, indic, { onVerse(w.key) }, { onLong(w.key) })
@@ -1038,7 +1083,9 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
     val qfg = cfg.i("s_qfg", 0)
     val qColor = if (qfg == 0) LocalContentColor.current else Color(qfg)
     val boldPx = boldPxFor(cfg.i("s_weight", 1), LocalDensity.current.density)
-    val arSize = cfg.f("s_ar", 26f)
+    val arSizeRaw = cfg.f("s_ar", 26f)
+    val fscale = fscaleFor(cfg)
+    val arSize = arSizeRaw * fscale
     val trSize = cfg.f("s_tr", 14f)
     val showEn = cfg.b("s_en", true); val showTa = cfg.b("s_ta", true)
     val wbw = cfg.b("s_wbw", false); val wbwTa = cfg.b("s_wbwTa", false)
@@ -1080,15 +1127,22 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
         } else splitPages(ayahs, lines)
     }
     var pg by remember(s.id) { mutableStateOf(prefs.getInt("pg_${s.id}", 0)) }
+    var focus by remember { mutableStateOf<String?>(null) }
+    var pendingJump by remember { mutableStateOf<String?>(null) }
+    var pendingScroll by remember { mutableStateOf<String?>(null) }
+    val chunks = remember(ayahs) { splitPages(ayahs, 30) }
     val pgi = pg.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
     val shownAyahs = if (paged && pages.isNotEmpty()) pages[pgi] else ayahs
     val shownRef by rememberUpdatedState(shownAyahs)
     val listState = rememberLazyListState()
+    val scrollState = rememberLazyListState()
     LaunchedEffect(pages.size) {
         val jk = prefs.getString("jump_key", null)
         if (jk != null && jk.startsWith("${s.id}:") && pages.isNotEmpty()) {
             val idx = pages.indexOfFirst { pp -> pp.any { it.key == jk } }
             if (idx >= 0) { pg = idx; prefs.edit().putInt("pg_${s.id}", idx).apply() }
+            focus = jk
+            if (cfg.s("s_view", "memorize") == "scroll") pendingScroll = jk else if (cfg.s("s_view", "memorize") == "memorize") pendingJump = jk
             prefs.edit().remove("jump_key").apply()
         }
     }
@@ -1204,7 +1258,58 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
         else if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startRecite()
         else micLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
-    LaunchedEffect(pgi, view) { reciteOn = false; wst.clear(); listState.scrollToItem(0) }
+    LaunchedEffect(pgi) { reciteOn = false; wst.clear(); if (pendingJump == null) listState.scrollToItem(0) }
+    LaunchedEffect(view) {
+        reciteOn = false; wst.clear()
+        val f = focus
+        if (f != null && ayahs.isNotEmpty()) {
+            val i = pages.indexOfFirst { pp -> pp.any { it.key == f } }
+            if (view == "page") { if (i >= 0) goPage(i) }
+            else if (view == "memorize") { if (paged && i >= 0) goPage(i); pendingJump = f }
+            else pendingScroll = f
+        }
+    }
+    LaunchedEffect(pendingJump, shownAyahs, view) {
+        val f = pendingJump
+        if (f != null && view == "memorize") {
+            val i = shownAyahs.indexOfFirst { it.key == f }
+            if (i >= 0) { listState.scrollToItem(i); pendingJump = null }
+        }
+    }
+    LaunchedEffect(view, pgi, shownAyahs) {
+        if (view == "memorize") snapshotFlow { listState.firstVisibleItemIndex }.collect { i ->
+            if (pendingJump == null) shownAyahs.getOrNull(i)?.let { focus = it.key }
+        }
+    }
+    LaunchedEffect(view, pgi) {
+        if (view == "page") {
+            val f = focus; val pa = pages.getOrNull(pgi)
+            if (pa != null && (f == null || pa.none { it.key == f })) focus = pa.firstOrNull()?.key
+        }
+    }
+    LaunchedEffect(pendingScroll, mush, ayahs, view) {
+        val f = pendingScroll
+        if (f != null && view == "scroll" && ayahs.isNotEmpty()) {
+            val ms = mush
+            val idx = if (ms != null && script == "Uthmani") ms.indexOfFirst { pm -> pm.lines.any { l -> l.any { it.key == f } } }
+                      else chunks.indexOfFirst { c -> c.any { it.key == f } }
+            if (idx >= 0) { scrollState.scrollToItem(idx); pendingScroll = null }
+        }
+    }
+    LaunchedEffect(view, mush, ayahs) {
+        if (view == "scroll" && ayahs.isNotEmpty()) snapshotFlow { scrollState.firstVisibleItemIndex }.collect { i ->
+            if (pendingScroll == null) {
+                val ms = mush
+                if (ms != null && script == "Uthmani") {
+                    val pm = ms.getOrNull(i)
+                    if (pm != null && pm.lines.none { l -> l.any { it.key == focus } }) focus = pm.lines.firstOrNull()?.firstOrNull()?.key
+                } else {
+                    val c = chunks.getOrNull(i)
+                    if (c != null && c.none { it.key == focus }) focus = c.firstOrNull()?.key
+                }
+            }
+        }
+    }
     LaunchedEffect(rIdx, reciteOn) { if (reciteOn && view == "memorize" && rIdx < shownAyahs.size) listState.animateScrollToItem(rIdx) }
 
     // ----- previous / next -----
@@ -1228,7 +1333,7 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
         e.apply()
     }
     val done = ayahs.count { (((marks[it.key] ?: 0) shr 2) and 1) == 1 }
-    val curNum = cur?.substringAfter(":")?.toIntOrNull() ?: shownAyahs.firstOrNull()?.num ?: 1
+    val curNum = (cur ?: focus)?.substringAfter(":")?.toIntOrNull() ?: shownAyahs.firstOrNull()?.num ?: 1
 
     val prim = MaterialTheme.colorScheme.primary
     val cardBg = MaterialTheme.colorScheme.surfaceVariant
@@ -1245,7 +1350,7 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
             Box {
                 HeadIcon(Icons.Filled.Tune, false) { menu = true }
                 DropdownMenu(menu, { menu = false }) {
-                    SizeRow("Arabic size", arSize, 18f, 48f) { cfg.put("s_ar", it) }
+                    SizeRow("Arabic size", arSizeRaw, 18f, 48f) { cfg.put("s_ar", it) }
                     if (view == "memorize") SizeRow("Translation size", trSize, 11f, 24f) { cfg.put("s_tr", it) }
                     HorizontalDivider()
                     ToolItem(cfg, "s_en", "English translation", true)
@@ -1392,19 +1497,18 @@ fun AyahScreen(s: Surah, cfg: Cfg, prefs: SharedPreferences, reciters: List<Reci
                     Box(Modifier.fillMaxWidth().shadow(3.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)).background(cardBg)
                         .border(1.dp, Gold.copy(alpha = 0.6f), RoundedCornerShape(18.dp)).padding(horizontal = 10.dp, vertical = 8.dp)) {
                         val mpg = if (mush != null && script == "Uthmani") mush.getOrNull(p) else null
-                        if (mpg != null) MushafPage(mpg, family, arSize, lh, tajOn, cur, st != 0, bmSet, indic, qColor, boldPx, { verseSel = it }, { wordSel = it }, { menuFor = it })
+                        if (mpg != null) MushafPage(mpg, family, arSizeRaw, fscale, lh, tajOn, cur, st != 0, bmSet, indic, qColor, boldPx, { verseSel = it }, { wordSel = it }, { menuFor = it })
                         else ReadBlock(pages.getOrNull(p) ?: emptyList(), script, family, arSize, lh, tajOn, cur, st != 0, bmSet, qColor, boldPx, { verseSel = it }, { wordSel = it }, { menuFor = it })
                     }
                     if (pages.isNotEmpty()) Text(if (mush != null && script == "Uthmani") "Page ${mush.getOrNull(p)?.no ?: ""}" else "${p + 1} / ${pages.size}", Modifier.fillMaxWidth().padding(top = 4.dp), fontSize = 10.sp, textAlign = TextAlign.Center)
                 }
             }
         } else {
-            val chunks = remember(ayahs) { splitPages(ayahs, 30) }
-            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+            LazyColumn(Modifier.weight(1f), state = scrollState, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
                 val ms = mush
                 if (ms != null && script == "Uthmani") items(ms.size) { i ->
                     Column(Modifier.fillMaxWidth()) {
-                        MushafPage(ms[i], family, arSize, lh, tajOn, cur, st != 0, bmSet, indic, qColor, boldPx, { verseSel = it }, { wordSel = it }, { menuFor = it })
+                        MushafPage(ms[i], family, arSizeRaw, fscale, lh, tajOn, cur, st != 0, bmSet, indic, qColor, boldPx, { verseSel = it }, { wordSel = it }, { menuFor = it })
                         Text("Page ${ms[i].no}", Modifier.fillMaxWidth().padding(vertical = 6.dp), fontSize = 10.sp, textAlign = TextAlign.Center)
                     }
                 } else items(chunks.size) { i -> ReadBlock(chunks[i], script, family, arSize, lh, tajOn, cur, st != 0, bmSet, qColor, boldPx, { verseSel = it }, { wordSel = it }, { menuFor = it }) }
@@ -1554,7 +1658,7 @@ fun SettingsScreen(cfg: Cfg, reciters: List<Reciter>, surahs: List<Surah>, tafsi
         Slider(ar, { cfg.put("s_ar", it) }, valueRange = 18f..48f)
         Head("Translation text size: ${tr.toInt()}")
         Slider(tr, { cfg.put("s_tr", it) }, valueRange = 11f..24f)
-        Text(if (script == "Indo-Pak") "بِسۡمِ اللهِ الرَّحۡمٰنِ الرَّحِيۡمِ" else "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ", Modifier.fillMaxWidth(), fontSize = ar.sp,
+        Text(if (script == "Indo-Pak") "بِسۡمِ اللهِ الرَّحۡمٰنِ الرَّحِيۡمِ" else "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ", Modifier.fillMaxWidth(), fontSize = (ar * fscaleFor(cfg)).sp,
             fontFamily = fontFor(cfg), textAlign = TextAlign.Center, color = qcol, style = TextStyle(shadow = mkShadow(qcol, boldPxS)))
         Text("In the name of Allah, the Most Gracious, the Most Merciful", fontSize = tr.sp)
 
